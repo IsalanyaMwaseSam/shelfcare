@@ -1,7 +1,9 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   CheckCircle2,
+  Coins,
   Download,
+  Edit3,
   Minus,
   Plus,
   Printer,
@@ -15,6 +17,7 @@ import { recordSaleOffline } from '../db/localDb';
 import { syncEngine } from '../sync/syncEngine';
 import { BarcodeScannerModal } from '../components/BarcodeScannerModal';
 import { DataTable, type Column } from '../components/DataTable';
+import { Modal } from '../components/Modal';
 import { ReceiptModal } from '../components/ReceiptModal';
 import type { Product, Sale, SaleItem, StockMovement } from '../types';
 import { exportToCsv, formatDateTime, formatMoney, generateReceiptNumber } from '../utils/format';
@@ -25,14 +28,27 @@ interface SalesPageProps {
 }
 
 interface CartLine {
-  product: Product;
+  lineId: string;
+  product: Product | null;
+  productName: string;
+  barcode: string;
   quantity: number;
+  unitPrice: number;
+  unitCost: number;
+  lineTotal: number;
+  note?: string;
+}
+
+function formatQty(q: number): string {
+  return Number.isInteger(q) ? String(q) : q.toFixed(2).replace(/\.?0+$/, '');
 }
 
 export function SalesPage({ products, sales }: SalesPageProps) {
   const { user, pharmacy } = useAuth();
   const currency = pharmacy?.currency || 'UGX';
-  const paymentMethods = pharmacy?.paymentMethods?.length ? pharmacy.paymentMethods : ['Cash', 'MTN MoMo', 'Airtel Money', 'Card'];
+  const paymentMethods = pharmacy?.paymentMethods?.length
+    ? pharmacy.paymentMethods
+    : ['Cash', 'MTN MoMo', 'Airtel Money', 'Card'];
 
   const [view, setView] = useState<'counter' | 'history'>('counter');
   const [search, setSearch] = useState('');
@@ -47,7 +63,17 @@ export function SalesPage({ products, sales }: SalesPageProps) {
   const [receiptSale, setReceiptSale] = useState<Sale | null>(null);
   const [completing, setCompleting] = useState(false);
 
-  // Hardware USB / Bluetooth barcode scanner keyboard-wedge listener
+  // Edit / Sell-by-Amount modal state
+  const [editingLine, setEditingLine] = useState<CartLine | null>(null);
+  const [editMode, setEditMode] = useState<'amount' | 'price' | 'qty'>('amount');
+  const [editValue, setEditValue] = useState('');
+
+  // Quick Custom / Unlisted Item modal
+  const [customItemOpen, setCustomItemOpen] = useState(false);
+  const [customName, setCustomName] = useState('');
+  const [customAmount, setCustomAmount] = useState('');
+  const [customCost, setCustomCost] = useState('');
+
   const wedgeBufferRef = useRef('');
   const wedgeTimerRef = useRef<number | null>(null);
 
@@ -68,15 +94,32 @@ export function SalesPage({ products, sales }: SalesPageProps) {
       return;
     }
     setCart((prev) => {
-      const existing = prev.find((c) => c.product.id === product.id);
+      const existing = prev.find((c) => c.product?.id === product.id && !c.note);
       if (existing) {
         if (existing.quantity >= product.quantity) {
-          setScanNotice(`Only ${product.quantity} in stock for ${product.name}.`);
+          setScanNotice(`Only ${formatQty(product.quantity)} in stock for ${product.name}.`);
           return prev;
         }
-        return prev.map((c) => (c.product.id === product.id ? { ...c, quantity: c.quantity + 1 } : c));
+        const nextQty = existing.quantity + 1;
+        return prev.map((c) =>
+          c.lineId === existing.lineId
+            ? { ...c, quantity: nextQty, lineTotal: nextQty * c.unitPrice }
+            : c
+        );
       }
-      return [...prev, { product, quantity: 1 }];
+      return [
+        ...prev,
+        {
+          lineId: product.id,
+          product,
+          productName: product.name,
+          barcode: product.barcode,
+          quantity: 1,
+          unitPrice: product.sellingPrice,
+          unitCost: product.costPrice,
+          lineTotal: product.sellingPrice,
+        },
+      ];
     });
   }, []);
 
@@ -90,7 +133,7 @@ export function SalesPage({ products, sales }: SalesPageProps) {
         addToCart(match);
         setScanNotice(`Added ${match.name} (${match.barcode || match.sku})`);
       } else {
-        setScanNotice(`No item found matching barcode "${code}". Add it in Stock & Expiry first.`);
+        setScanNotice(`No item found matching barcode "${code}". Add it in Stock & Products first.`);
       }
     },
     [activeProducts, addToCart]
@@ -138,19 +181,115 @@ export function SalesPage({ products, sales }: SalesPageProps) {
     });
   }, [activeProducts, search, categoryFilter]);
 
-  const updateCartQty = (productId: string, delta: number) => {
+  const updateCartQty = (lineId: string, delta: number) => {
     setCart((prev) =>
       prev
         .map((c) => {
-          if (c.product.id !== productId) return c;
-          const nextQty = Math.min(c.product.quantity, c.quantity + delta);
-          return { ...c, quantity: nextQty };
+          if (c.lineId !== lineId) return c;
+          const maxStock = c.product ? c.product.quantity : 9999;
+          const nextQty = Math.round(Math.min(maxStock, c.quantity + delta) * 1000) / 1000;
+          return {
+            ...c,
+            quantity: nextQty,
+            lineTotal: Math.round(nextQty * c.unitPrice),
+            note: undefined,
+          };
         })
         .filter((c) => c.quantity > 0)
     );
   };
 
-  const subtotal = cart.reduce((acc, c) => acc + c.product.sellingPrice * c.quantity, 0);
+  const openLineEditor = (line: CartLine, mode: 'amount' | 'price' | 'qty' = 'amount') => {
+    setEditingLine(line);
+    setEditMode(mode);
+    setEditValue(
+      mode === 'qty'
+        ? String(line.quantity)
+        : mode === 'price'
+        ? String(line.unitPrice)
+        : String(line.lineTotal)
+    );
+  };
+
+  const applyLineEdit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingLine) return;
+    const val = Number(editValue);
+    if (!Number.isFinite(val) || val <= 0) return;
+
+    setCart((prev) =>
+      prev.map((c) => {
+        if (c.lineId !== editingLine.lineId) return c;
+
+        if (editMode === 'amount') {
+          // Sell by UGX amount (e.g. "Panadol of 500"): deducts proportional fraction of the strip/pack
+          const basePrice = c.product?.sellingPrice || c.unitPrice || val;
+          const fraction = basePrice > 0 ? Math.max(0.01, Math.round((val / basePrice) * 1000) / 1000) : 1;
+          const cappedFraction = c.product ? Math.min(c.product.quantity, fraction) : fraction;
+          return {
+            ...c,
+            quantity: cappedFraction,
+            unitPrice: basePrice,
+            lineTotal: val,
+            note: `${formatMoney(val, currency)} portion`,
+          };
+        }
+
+        if (editMode === 'price') {
+          // Negotiated price for full unit(s)
+          return {
+            ...c,
+            unitPrice: val,
+            lineTotal: Math.round(val * c.quantity),
+            note:
+              c.product && val !== c.product.sellingPrice
+                ? `Agreed price (${formatMoney(val, currency)}/${c.product.unit.split(' ')[0]})`
+                : undefined,
+          };
+        }
+
+        // Custom / partial quantity
+        const maxStock = c.product ? c.product.quantity : 9999;
+        const qty = Math.round(Math.min(maxStock, val) * 1000) / 1000;
+        return {
+          ...c,
+          quantity: qty,
+          lineTotal: Math.round(c.unitPrice * qty),
+          note: !Number.isInteger(qty) && c.product ? `${formatQty(qty)} x ${c.product.unit}` : undefined,
+        };
+      })
+    );
+
+    setEditingLine(null);
+  };
+
+  const handleAddCustomItem = (e: React.FormEvent) => {
+    e.preventDefault();
+    const amount = Number(customAmount);
+    if (!customName.trim() || !Number.isFinite(amount) || amount <= 0) return;
+    const cost = Math.max(0, Number(customCost) || 0);
+
+    setCart((prev) => [
+      ...prev,
+      {
+        lineId: `custom-${crypto.randomUUID()}`,
+        product: null,
+        productName: customName.trim(),
+        barcode: '',
+        quantity: 1,
+        unitPrice: amount,
+        unitCost: cost,
+        lineTotal: amount,
+        note: 'Quick item',
+      },
+    ]);
+    setCustomName('');
+    setCustomAmount('');
+    setCustomCost('');
+    setCustomItemOpen(false);
+  };
+
+  const subtotal = cart.reduce((acc, c) => acc + c.lineTotal, 0);
   const discountVal = Math.max(0, Math.min(subtotal, Number(discount) || 0));
   const taxRate = pharmacy?.taxRate || 0;
   const tax = ((subtotal - discountVal) * taxRate) / 100;
@@ -165,16 +304,20 @@ export function SalesPage({ products, sales }: SalesPageProps) {
       const saleId = crypto.randomUUID();
       const receiptNumber = generateReceiptNumber();
 
-      const items: SaleItem[] = cart.map((c) => ({
-        productId: c.product.id,
-        productName: c.product.name,
-        barcode: c.product.barcode,
-        quantity: c.quantity,
-        unitPrice: c.product.sellingPrice,
-        unitCost: c.product.costPrice,
-        lineTotal: c.product.sellingPrice * c.quantity,
-        lineProfit: (c.product.sellingPrice - c.product.costPrice) * c.quantity,
-      }));
+      const items: SaleItem[] = cart.map((c) => {
+        const lineCost = c.unitCost * c.quantity;
+        return {
+          productId: c.product ? c.product.id : c.lineId,
+          productName: c.productName,
+          barcode: c.barcode,
+          quantity: c.quantity,
+          unitPrice: c.unitPrice,
+          unitCost: c.unitCost,
+          lineTotal: c.lineTotal,
+          lineProfit: c.lineTotal - lineCost,
+          note: c.note,
+        };
+      });
 
       const costTotal = items.reduce((acc, i) => acc + i.unitCost * i.quantity, 0);
       const profit = total - tax - costTotal;
@@ -200,27 +343,36 @@ export function SalesPage({ products, sales }: SalesPageProps) {
         deletedAt: null,
       };
 
+      // Aggregate stock deductions cleanly even if same product appears on multiple cart lines
+      const deductedByProduct = new Map<string, { product: Product; qty: number }>();
+      for (const line of cart) {
+        if (!line.product) continue;
+        const entry = deductedByProduct.get(line.product.id) || { product: line.product, qty: 0 };
+        entry.qty += line.quantity;
+        deductedByProduct.set(line.product.id, entry);
+      }
+
       const updatedProducts: Product[] = [];
       const movements: StockMovement[] = [];
 
-      for (const line of cart) {
-        const prevQty = line.product.quantity;
-        const newQty = Math.max(0, prevQty - line.quantity);
+      for (const { product, qty } of deductedByProduct.values()) {
+        const prevQty = product.quantity;
+        const newQty = Math.max(0, Math.round((prevQty - qty) * 1000) / 1000);
         updatedProducts.push({
-          ...line.product,
+          ...product,
           quantity: newQty,
           updatedAt: now,
         });
         movements.push({
           id: crypto.randomUUID(),
           pharmacyId: pharmacy.id,
-          productId: line.product.id,
-          productName: line.product.name,
+          productId: product.id,
+          productName: product.name,
           type: 'sale',
-          quantityChange: -line.quantity,
+          quantityChange: -Math.round(qty * 1000) / 1000,
           previousQty: prevQty,
           newQty,
-          unitCost: line.product.costPrice,
+          unitCost: product.costPrice,
           reason: `Sale ${receiptNumber}`,
           createdBy: user.fullName,
           createdAt: now,
@@ -270,7 +422,9 @@ export function SalesPage({ products, sales }: SalesPageProps) {
       header: 'Items Sold',
       render: (s) => (
         <span className="text-xs text-[#5B6561] line-clamp-1 max-w-xs">
-          {s.items.map((i) => `${i.productName} x${i.quantity}`).join(', ')}
+          {s.items
+            .map((i) => (i.note ? `${i.productName} (${i.note})` : `${i.productName} x${formatQty(i.quantity)}`))
+            .join(', ')}
         </span>
       ),
     },
@@ -321,7 +475,7 @@ export function SalesPage({ products, sales }: SalesPageProps) {
   ];
 
   const handleExportSales = () => {
-    exportToCsv(
+    void exportToCsv(
       `shelfcare-sales-${new Date().toISOString().slice(0, 10)}.csv`,
       ['Receipt', 'Date', 'Customer', 'Payment', 'Subtotal', 'Discount', 'Tax', 'Total', 'Gross Profit', 'Items'],
       activeSales.map((s) => [
@@ -334,18 +488,19 @@ export function SalesPage({ products, sales }: SalesPageProps) {
         s.tax,
         s.total,
         s.profit,
-        s.items.map((i) => `${i.productName} (${i.quantity})`).join('; '),
+        s.items.map((i) => `${i.productName} (${i.note || formatQty(i.quantity)})`).join('; '),
       ])
     );
   };
 
   return (
     <div className="space-y-5">
-      {/* Header & Tabs */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div>
           <h2 className="text-xl font-bold text-[#11181C] tracking-tight">Counter &amp; Sales</h2>
-          <p className="text-sm text-[#5B6561]">Scan or tap medicines, perfumes, and shop items to check out quickly — online or offline.</p>
+          <p className="text-sm text-[#5B6561]">
+            Sell whole packs or loose amounts (e.g. Panadol for {formatMoney(500, currency)}) — works online and offline.
+          </p>
         </div>
         <div className="inline-flex p-1 rounded-xl bg-white border border-[#E4E7E5] self-start">
           <button
@@ -404,11 +559,20 @@ export function SalesPage({ products, sales }: SalesPageProps) {
               </div>
               <button
                 type="button"
+                onClick={() => setCustomItemOpen(true)}
+                className="inline-flex items-center gap-1.5 px-3 py-2.5 rounded-xl text-xs font-semibold bg-white border border-[#E4E7E5] text-[#11181C] hover:bg-[#F7F8F7] shrink-0"
+                title="Sell an unlisted or custom-priced item"
+              >
+                <Coins className="w-4 h-4 text-brand" />
+                <span className="hidden sm:inline">Quick Item</span>
+              </button>
+              <button
+                type="button"
                 onClick={() => setScannerOpen(true)}
                 className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl text-sm font-semibold text-white bg-brand transition-colors shrink-0"
               >
                 <ScanBarcode className="w-4 h-4" />
-                <span className="hidden sm:inline">Scan Barcode</span>
+                <span className="hidden sm:inline">Scan</span>
               </button>
             </div>
 
@@ -431,7 +595,7 @@ export function SalesPage({ products, sales }: SalesPageProps) {
 
             <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-3">
               {filteredProducts.map((product) => {
-                const inCart = cart.find((c) => c.product.id === product.id);
+                const inCart = cart.find((c) => c.product?.id === product.id);
                 const out = product.quantity <= 0;
                 const low = !out && product.quantity <= product.reorderLevel;
                 return (
@@ -453,7 +617,7 @@ export function SalesPage({ products, sales }: SalesPageProps) {
                         <p className="text-sm font-semibold text-[#11181C] leading-snug">{product.name}</p>
                         {inCart && (
                           <span className="px-1.5 py-0.5 rounded-md text-[11px] font-mono-num font-bold bg-brand text-white">
-                            {inCart.quantity}
+                            {formatQty(inCart.quantity)}
                           </span>
                         )}
                       </div>
@@ -478,7 +642,7 @@ export function SalesPage({ products, sales }: SalesPageProps) {
                             : 'bg-[#F1F3F2] text-[#4B5551]'
                         }`}
                       >
-                        {out ? 'Out' : `${product.quantity} left`}
+                        {out ? 'Out' : `${formatQty(product.quantity)} left`}
                       </span>
                     </div>
                   </button>
@@ -487,8 +651,10 @@ export function SalesPage({ products, sales }: SalesPageProps) {
 
               {filteredProducts.length === 0 && (
                 <div className="col-span-full bg-white border border-[#E4E7E5] rounded-xl p-10 text-center">
-                  <p className="text-sm font-medium text-[#11181C]">No matching medicines</p>
-                  <p className="text-xs text-[#5B6561] mt-1">Try another search term or add stock under Stock &amp; Expiry.</p>
+                  <p className="text-sm font-medium text-[#11181C]">No matching products</p>
+                  <p className="text-xs text-[#5B6561] mt-1">
+                    Try another search term, add stock under Stock &amp; Products, or tap Quick Item above.
+                  </p>
                 </div>
               )}
             </div>
@@ -515,45 +681,65 @@ export function SalesPage({ products, sales }: SalesPageProps) {
             {cart.length === 0 ? (
               <div className="py-10 text-center space-y-1">
                 <p className="text-sm font-medium text-[#3B4440]">Basket is empty</p>
-                <p className="text-xs text-[#7D8883]">Tap a medicine on the left or scan a barcode to start a sale.</p>
+                <p className="text-xs text-[#7D8883]">
+                  Tap an item on the left or scan a barcode. Tap &ldquo;By Amount&rdquo; in the basket for loose portions (e.g. {formatMoney(500, currency)}).
+                </p>
               </div>
             ) : (
-              <div className="space-y-2.5 max-h-64 overflow-y-auto pr-1">
+              <div className="space-y-2.5 max-h-72 overflow-y-auto pr-1">
                 {cart.map((line) => (
                   <div
-                    key={line.product.id}
-                    className="flex items-center justify-between gap-2 p-2.5 rounded-xl bg-[#F7F8F7] border border-[#ECEFEE]"
+                    key={line.lineId}
+                    className="p-2.5 rounded-xl bg-[#F7F8F7] border border-[#ECEFEE] space-y-2"
                   >
-                    <div className="min-w-0 flex-1">
-                      <p className="text-xs font-semibold text-[#11181C] truncate">{line.product.name}</p>
-                      <p className="text-[11px] font-mono-num text-[#5B6561]">
-                        {formatMoney(line.product.sellingPrice, currency)} each
-                      </p>
-                    </div>
-                    <div className="flex items-center gap-1.5">
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0 flex-1">
+                        <p className="text-xs font-semibold text-[#11181C] truncate">{line.productName}</p>
+                        <p className="text-[11px] font-mono-num text-[#5B6561]">
+                          {line.note
+                            ? `${line.note} · Total ${formatMoney(line.lineTotal, currency)}`
+                            : `${formatMoney(line.unitPrice, currency)} x ${formatQty(line.quantity)} = ${formatMoney(line.lineTotal, currency)}`}
+                        </p>
+                      </div>
                       <button
                         type="button"
-                        onClick={() => updateCartQty(line.product.id, -1)}
-                        className="w-6 h-6 rounded-md bg-white border border-[#E4E7E5] flex items-center justify-center hover:bg-[#F1F3F2]"
-                      >
-                        <Minus className="w-3 h-3" />
-                      </button>
-                      <span className="w-6 text-center text-xs font-mono-num font-semibold">{line.quantity}</span>
-                      <button
-                        type="button"
-                        onClick={() => updateCartQty(line.product.id, 1)}
-                        className="w-6 h-6 rounded-md bg-white border border-[#E4E7E5] flex items-center justify-center hover:bg-[#F1F3F2]"
-                      >
-                        <Plus className="w-3 h-3" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => updateCartQty(line.product.id, -line.quantity)}
-                        className="p-1 text-[#7D8883] hover:text-rose-700"
+                        onClick={() => setCart((prev) => prev.filter((c) => c.lineId !== line.lineId))}
+                        className="p-1 text-[#7D8883] hover:text-rose-700 shrink-0"
                         aria-label="Remove item"
                       >
                         <Trash2 className="w-3.5 h-3.5" />
                       </button>
+                    </div>
+
+                    <div className="flex items-center justify-between gap-2">
+                      <button
+                        type="button"
+                        onClick={() => openLineEditor(line, 'amount')}
+                        className="inline-flex items-center gap-1 px-2 py-1 rounded-md text-[11px] font-medium bg-white border border-[#E4E7E5] text-brand hover:border-brand transition-colors"
+                      >
+                        <Edit3 className="w-3 h-3" />
+                        By Amount / Edit
+                      </button>
+
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => updateCartQty(line.lineId, -1)}
+                          className="w-6 h-6 rounded-md bg-white border border-[#E4E7E5] flex items-center justify-center hover:bg-[#F1F3F2]"
+                        >
+                          <Minus className="w-3 h-3" />
+                        </button>
+                        <span className="min-w-[2rem] text-center text-xs font-mono-num font-semibold">
+                          {formatQty(line.quantity)}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => updateCartQty(line.lineId, 1)}
+                          className="w-6 h-6 rounded-md bg-white border border-[#E4E7E5] flex items-center justify-center hover:bg-[#F1F3F2]"
+                        >
+                          <Plus className="w-3 h-3" />
+                        </button>
+                      </div>
                     </div>
                   </div>
                 ))}
@@ -614,7 +800,7 @@ export function SalesPage({ products, sales }: SalesPageProps) {
                     step="any"
                     value={amountReceived}
                     onChange={(e) => setAmountReceived(e.target.value)}
-                    placeholder={`e.g. ${Math.ceil(total / 100) * 100}`}
+                    placeholder={`e.g. ${Math.ceil(total / 500) * 500}`}
                     className="w-full px-2.5 py-2 text-xs font-mono-num bg-[#F7F8F7] border border-[#E4E7E5] rounded-lg focus:outline-none focus:bg-white focus:border-brand"
                   />
                 </div>
@@ -665,7 +851,7 @@ export function SalesPage({ products, sales }: SalesPageProps) {
           data={activeSales}
           columns={historyColumns}
           rowKey={(s) => s.id}
-          searchPlaceholder="Search receipt number, customer, payment, or medicine..."
+          searchPlaceholder="Search receipt number, customer, payment, or item..."
           searchFilter={(s, q) =>
             s.receiptNumber.toLowerCase().includes(q) ||
             s.customerName.toLowerCase().includes(q) ||
@@ -682,11 +868,225 @@ export function SalesPage({ products, sales }: SalesPageProps) {
               className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-medium border border-[#E4E7E5] bg-white hover:bg-[#F7F8F7]"
             >
               <Download className="w-3.5 h-3.5" />
-              Export CSV
+              Export Excel / CSV
             </button>
           }
         />
       )}
+
+      {/* Sell by Amount / Custom Price / Partial Qty Modal */}
+      <Modal
+        open={Boolean(editingLine)}
+        onClose={() => setEditingLine(null)}
+        title={editingLine?.productName || 'Edit Basket Item'}
+        subtitle={
+          editingLine?.product
+            ? `Full ${editingLine.product.unit}: ${formatMoney(editingLine.product.sellingPrice, currency)}`
+            : 'Adjust amount or quantity'
+        }
+        maxWidth="sm"
+      >
+        <form onSubmit={applyLineEdit} className="space-y-4">
+          <div className="grid grid-cols-3 gap-1.5">
+            {(
+              [
+                { id: 'amount', label: 'Sell by Amount' },
+                { id: 'price', label: 'Custom Price' },
+                { id: 'qty', label: 'Quantity' },
+              ] as const
+            ).map((opt) => (
+              <button
+                key={opt.id}
+                type="button"
+                onClick={() => {
+                  setEditMode(opt.id);
+                  if (editingLine) {
+                    setEditValue(
+                      opt.id === 'qty'
+                        ? String(editingLine.quantity)
+                        : opt.id === 'price'
+                        ? String(editingLine.unitPrice)
+                        : String(editingLine.lineTotal)
+                    );
+                  }
+                }}
+                className={`py-2 rounded-lg text-xs font-semibold border transition-colors ${
+                  editMode === opt.id
+                    ? 'bg-brand-soft border-brand text-brand'
+                    : 'bg-[#F7F8F7] border-[#E4E7E5] text-[#5B6561]'
+                }`}
+              >
+                {opt.label}
+              </button>
+            ))}
+          </div>
+
+          {editMode === 'amount' && (
+            <>
+              <div>
+                <label className="block text-xs font-medium text-[#3B4440] mb-1">
+                  Amount customer is buying ({currency})
+                </label>
+                <input
+                  type="number"
+                  required
+                  min="1"
+                  step="any"
+                  autoFocus
+                  value={editValue}
+                  onChange={(e) => setEditValue(e.target.value)}
+                  placeholder="e.g. 500"
+                  className="w-full px-3.5 py-2.5 text-base font-mono-num font-semibold bg-[#F7F8F7] border border-[#E4E7E5] rounded-lg focus:outline-none focus:bg-white focus:border-brand"
+                />
+                <div className="flex flex-wrap gap-1.5 mt-2">
+                  {[500, 1000, 1500, 2000, 5000].map((preset) => (
+                    <button
+                      key={preset}
+                      type="button"
+                      onClick={() => setEditValue(String(preset))}
+                      className="px-2.5 py-1 rounded-md text-xs font-mono-num font-medium bg-[#F1F3F2] hover:bg-[#E4E7E5] text-[#11181C]"
+                    >
+                      {formatMoney(preset, currency)}
+                    </button>
+                  ))}
+                </div>
+              </div>
+              {editingLine?.product && Number(editValue) > 0 && (
+                <p className="text-xs text-[#5B6561] bg-[#F7F8F7] p-2.5 rounded-lg border border-[#ECEFEE]">
+                  Stock deducted proportionally:{' '}
+                  <strong className="font-mono-num text-[#11181C]">
+                    {formatQty(
+                      Math.min(
+                        editingLine.product.quantity,
+                        Math.max(
+                          0.01,
+                          Math.round((Number(editValue) / (editingLine.product.sellingPrice || 1)) * 1000) / 1000
+                        )
+                      )
+                    )}{' '}
+                    {editingLine.product.unit}
+                  </strong>
+                </p>
+              )}
+            </>
+          )}
+
+          {editMode === 'price' && (
+            <div>
+              <label className="block text-xs font-medium text-[#3B4440] mb-1">
+                Agreed price per unit ({currency})
+              </label>
+              <input
+                type="number"
+                required
+                min="0"
+                step="any"
+                autoFocus
+                value={editValue}
+                onChange={(e) => setEditValue(e.target.value)}
+                className="w-full px-3.5 py-2.5 text-base font-mono-num font-semibold bg-[#F7F8F7] border border-[#E4E7E5] rounded-lg focus:outline-none focus:bg-white focus:border-brand"
+              />
+              <p className="text-[11px] text-[#5B6561] mt-1.5">
+                Deducts full unit(s) from stock at the negotiated selling price.
+              </p>
+            </div>
+          )}
+
+          {editMode === 'qty' && (
+            <div>
+              <label className="block text-xs font-medium text-[#3B4440] mb-1">
+                Quantity (whole or decimal, e.g. 0.5 or 2)
+              </label>
+              <input
+                type="number"
+                required
+                min="0.01"
+                step="any"
+                autoFocus
+                value={editValue}
+                onChange={(e) => setEditValue(e.target.value)}
+                className="w-full px-3.5 py-2.5 text-base font-mono-num font-semibold bg-[#F7F8F7] border border-[#E4E7E5] rounded-lg focus:outline-none focus:bg-white focus:border-brand"
+              />
+            </div>
+          )}
+
+          <div className="flex justify-end gap-2 pt-2">
+            <button
+              type="button"
+              onClick={() => setEditingLine(null)}
+              className="px-4 py-2 text-sm font-medium border border-[#E4E7E5] rounded-lg text-[#4B5551]"
+            >
+              Cancel
+            </button>
+            <button type="submit" className="px-4 py-2 text-sm font-semibold text-white bg-brand rounded-lg">
+              Apply
+            </button>
+          </div>
+        </form>
+      </Modal>
+
+      {/* Quick Unlisted / Custom Item Modal */}
+      <Modal
+        open={customItemOpen}
+        onClose={() => setCustomItemOpen(false)}
+        title="Quick Custom Item"
+        subtitle="Record a quick sale for an unlisted item or loose dose."
+        maxWidth="sm"
+      >
+        <form onSubmit={handleAddCustomItem} className="space-y-3.5">
+          <div>
+            <label className="block text-xs font-medium text-[#3B4440] mb-1">Item Description *</label>
+            <input
+              type="text"
+              required
+              autoFocus
+              value={customName}
+              onChange={(e) => setCustomName(e.target.value)}
+              placeholder="e.g. Loose Panadol, Gift Wrap, Delivery"
+              className="w-full px-3 py-2 text-sm bg-[#F7F8F7] border border-[#E4E7E5] rounded-lg focus:outline-none focus:bg-white focus:border-brand"
+            />
+          </div>
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label className="block text-xs font-medium text-[#3B4440] mb-1">Selling Amount ({currency}) *</label>
+              <input
+                type="number"
+                required
+                min="1"
+                step="any"
+                value={customAmount}
+                onChange={(e) => setCustomAmount(e.target.value)}
+                placeholder="e.g. 500"
+                className="w-full px-3 py-2 text-sm font-mono-num bg-[#F7F8F7] border border-[#E4E7E5] rounded-lg focus:outline-none focus:bg-white focus:border-brand"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-[#3B4440] mb-1">Est. Cost ({currency})</label>
+              <input
+                type="number"
+                min="0"
+                step="any"
+                value={customCost}
+                onChange={(e) => setCustomCost(e.target.value)}
+                placeholder="0"
+                className="w-full px-3 py-2 text-sm font-mono-num bg-[#F7F8F7] border border-[#E4E7E5] rounded-lg focus:outline-none focus:bg-white focus:border-brand"
+              />
+            </div>
+          </div>
+          <div className="flex justify-end gap-2 pt-2">
+            <button
+              type="button"
+              onClick={() => setCustomItemOpen(false)}
+              className="px-4 py-2 text-sm font-medium border border-[#E4E7E5] rounded-lg text-[#4B5551]"
+            >
+              Cancel
+            </button>
+            <button type="submit" className="px-4 py-2 text-sm font-semibold text-white bg-brand rounded-lg">
+              Add to Basket
+            </button>
+          </div>
+        </form>
+      </Modal>
 
       <BarcodeScannerModal
         open={scannerOpen}

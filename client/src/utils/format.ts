@@ -1,3 +1,5 @@
+import { downloadOrShareTextFile } from './exportHelper';
+
 export function formatMoney(amount: number, currency = 'UGX'): string {
   const safe = Number.isFinite(amount) ? amount : 0;
   try {
@@ -48,7 +50,11 @@ export function daysUntilExpiry(expiryDate: string | null | undefined): number |
   return Math.ceil(diffMs / (1000 * 60 * 60 * 24));
 }
 
-export function exportToCsv(filename: string, headers: string[], rows: Array<Array<string | number>>): void {
+export async function exportToCsv(
+  filename: string,
+  headers: string[],
+  rows: Array<Array<string | number>>
+): Promise<void> {
   const escape = (val: string | number) => {
     const str = String(val ?? '');
     if (str.includes(',') || str.includes('"') || str.includes('\n')) {
@@ -57,11 +63,5 @@ export function exportToCsv(filename: string, headers: string[], rows: Array<Arr
     return str;
   };
   const csv = [headers.map(escape).join(','), ...rows.map((r) => r.map(escape).join(','))].join('\n');
-  const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = filename;
-  a.click();
-  URL.revokeObjectURL(url);
+  await downloadOrShareTextFile(filename, csv, 'text/csv;charset=utf-8;', filename);
 }

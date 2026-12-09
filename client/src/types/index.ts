@@ -58,6 +58,7 @@ export interface SaleItem {
   unitCost: number;
   lineTotal: number;
   lineProfit: number;
+  note?: string;
 }
 
 export interface Sale {

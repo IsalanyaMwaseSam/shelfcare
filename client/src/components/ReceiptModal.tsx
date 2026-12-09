@@ -1,7 +1,9 @@
-import React from 'react';
-import { Printer, CheckCircle2 } from 'lucide-react';
+import React, { useState } from 'react';
+import { Capacitor } from '@capacitor/core';
+import { CheckCircle2, Download, Printer, Share2 } from 'lucide-react';
 import { Modal } from './Modal';
 import type { PharmacyProfile, Sale } from '../types';
+import { downloadOrShareReceipt } from '../utils/exportHelper';
 import { formatDateTime, formatMoney } from '../utils/format';
 
 interface ReceiptModalProps {
@@ -11,8 +13,24 @@ interface ReceiptModalProps {
 }
 
 export function ReceiptModal({ sale, pharmacy, onClose }: ReceiptModalProps) {
+  const [busy, setBusy] = useState(false);
+  const [shareErr, setShareErr] = useState<string | null>(null);
+
   if (!sale) return null;
   const currency = pharmacy?.currency || 'UGX';
+  const isNative = Capacitor.isNativePlatform();
+
+  const handleSaveOrShare = async () => {
+    setBusy(true);
+    setShareErr(null);
+    try {
+      await downloadOrShareReceipt(sale, pharmacy);
+    } catch (err) {
+      setShareErr(err instanceof Error ? err.message : 'Could not export receipt');
+    } finally {
+      setBusy(false);
+    }
+  };
 
   return (
     <Modal open={Boolean(sale)} onClose={onClose} title="Sale Receipt" subtitle={sale.receiptNumber} maxWidth="sm">
@@ -21,6 +39,12 @@ export function ReceiptModal({ sale, pharmacy, onClose }: ReceiptModalProps) {
           <CheckCircle2 className="w-4 h-4 shrink-0" />
           <span>Sale saved locally and queued for cloud sync.</span>
         </div>
+
+        {shareErr && (
+          <div className="px-3 py-2 rounded-lg bg-rose-50 border border-rose-200 text-rose-700 text-xs no-print">
+            {shareErr}
+          </div>
+        )}
 
         <div className="border border-[#E4E7E5] rounded-xl p-4 bg-white text-[#11181C] space-y-3">
           <div className="text-center border-b border-dashed border-[#D4D9D6] pb-4">
@@ -58,19 +82,24 @@ export function ReceiptModal({ sale, pharmacy, onClose }: ReceiptModalProps) {
           </div>
 
           <div className="border-t border-b border-dashed border-[#D4D9D6] py-3 space-y-2">
-            {sale.items.map((item, idx) => (
-              <div key={`${item.productId}-${idx}`} className="flex items-start justify-between gap-2 text-xs">
-                <div>
-                  <p className="font-medium text-[#11181C]">{item.productName}</p>
-                  <p className="text-[#5B6561] font-mono-num">
-                    {item.quantity} x {formatMoney(item.unitPrice, currency)}
-                  </p>
+            {sale.items.map((item, idx) => {
+              const qtyLabel = Number.isInteger(item.quantity)
+                ? String(item.quantity)
+                : item.quantity.toFixed(2).replace(/\.?0+$/, '');
+              return (
+                <div key={`${item.productId}-${idx}`} className="flex items-start justify-between gap-2 text-xs">
+                  <div>
+                    <p className="font-medium text-[#11181C]">{item.productName}</p>
+                    <p className="text-[#5B6561] font-mono-num">
+                      {item.note ? item.note : `${qtyLabel} x ${formatMoney(item.unitPrice, currency)}`}
+                    </p>
+                  </div>
+                  <span className="font-mono-num font-medium text-[#11181C] shrink-0">
+                    {formatMoney(item.lineTotal, currency)}
+                  </span>
                 </div>
-                <span className="font-mono-num font-medium text-[#11181C] shrink-0">
-                  {formatMoney(item.lineTotal, currency)}
-                </span>
-              </div>
-            ))}
+              );
+            })}
           </div>
 
           <div className="space-y-1 text-xs">
@@ -106,16 +135,27 @@ export function ReceiptModal({ sale, pharmacy, onClose }: ReceiptModalProps) {
         <div className="sticky -bottom-5 -mx-5 px-5 py-3 bg-white border-t border-[#ECEFEE] flex items-center justify-end gap-2 no-print">
           <button
             type="button"
-            onClick={() => window.print()}
-            className="inline-flex items-center gap-1.5 px-4 py-2 text-sm font-medium border border-[#E4E7E5] rounded-lg text-[#11181C] hover:bg-[#F7F8F7] transition-colors"
+            disabled={busy}
+            onClick={() => void handleSaveOrShare()}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs sm:text-sm font-medium border border-[#E4E7E5] rounded-lg text-[#11181C] hover:bg-[#F7F8F7] transition-colors disabled:opacity-50"
           >
-            <Printer className="w-4 h-4" />
-            Print Receipt
+            {isNative ? <Share2 className="w-4 h-4" /> : <Download className="w-4 h-4" />}
+            {busy ? 'Preparing...' : isNative ? 'Save / Share' : 'Download'}
           </button>
+          {!isNative && (
+            <button
+              type="button"
+              onClick={() => window.print()}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-sm font-medium border border-[#E4E7E5] rounded-lg text-[#11181C] hover:bg-[#F7F8F7] transition-colors"
+            >
+              <Printer className="w-4 h-4" />
+              Print
+            </button>
+          )}
           <button
             type="button"
             onClick={onClose}
-            className="px-4 py-2 text-sm font-medium text-white bg-brand rounded-lg transition-colors"
+            className="px-4 py-2 text-xs sm:text-sm font-medium text-white bg-brand rounded-lg transition-colors"
           >
             Done
           </button>

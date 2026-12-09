@@ -1,5 +1,6 @@
 import React, { useMemo, useState } from 'react';
-import { Download, Printer } from 'lucide-react';
+import { Capacitor } from '@capacitor/core';
+import { Download, Printer, Share2 } from 'lucide-react';
 import {
   Bar,
   BarChart,
@@ -18,6 +19,7 @@ import {
   computeTopProducts,
   computeYearlyBreakdown,
 } from '../utils/analytics';
+import { printOrShareReport } from '../utils/exportHelper';
 import { exportToCsv, formatMoney } from '../utils/format';
 
 interface ReportsPageProps {
@@ -76,7 +78,7 @@ export function ReportsPage({ sales, expenses }: ReportsPageProps) {
   );
 
   const handleExportCsv = () => {
-    exportToCsv(
+    void exportToCsv(
       `shelfcare-profit-${period}-${period === 'yearly' ? 'all' : selectedYear}.csv`,
       ['Period', 'Sales Count', 'Revenue', 'Cost of Goods', 'Gross Profit', 'Operating Expenses', 'Net Profit', 'Net Margin (%)'],
       rows.map((r) => [
@@ -89,6 +91,29 @@ export function ReportsPage({ sales, expenses }: ReportsPageProps) {
         r.netProfit.toFixed(2),
         r.marginPct.toFixed(1),
       ])
+    );
+  };
+
+  const handlePrintOrShare = () => {
+    const lines = [
+      `${pharmacy?.name || 'ShelfCare'} — Profit & Loss (${period.toUpperCase()})`,
+      `Total Sales: ${formatMoney(totals.revenue, currency)} (${totals.salesCount} receipts)`,
+      `Cost of Stock Sold: ${formatMoney(totals.cogs, currency)}`,
+      `Gross Profit: ${formatMoney(totals.grossProfit, currency)}`,
+      `Operating Expenses: ${formatMoney(totals.totalExpenses, currency)}`,
+      `Net Profit: ${formatMoney(totals.netProfit, currency)} (${totals.marginPct.toFixed(1)}%)`,
+      '',
+      ...rows
+        .filter((r) => r.salesCount > 0 || r.expenses > 0)
+        .map(
+          (r) =>
+            `${r.label}: Sales ${formatMoney(r.revenue, currency)} | Exp ${formatMoney(r.expenses, currency)} | Net ${formatMoney(r.netProfit, currency)}`
+        ),
+    ].join('\n');
+
+    void printOrShareReport(
+      `shelfcare-report-${period}-${period === 'yearly' ? 'all' : selectedYear}.txt`,
+      lines
     );
   };
 
@@ -144,15 +169,15 @@ export function ReportsPage({ sales, expenses }: ReportsPageProps) {
             className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-medium bg-white border border-[#E4E7E5] hover:bg-[#F7F8F7]"
           >
             <Download className="w-3.5 h-3.5" />
-            CSV
+            Excel / CSV
           </button>
           <button
             type="button"
-            onClick={() => window.print()}
+            onClick={handlePrintOrShare}
             className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-medium bg-white border border-[#E4E7E5] hover:bg-[#F7F8F7]"
           >
-            <Printer className="w-3.5 h-3.5" />
-            Print
+            {Capacitor.isNativePlatform() ? <Share2 className="w-3.5 h-3.5" /> : <Printer className="w-3.5 h-3.5" />}
+            {Capacitor.isNativePlatform() ? 'Share' : 'Print'}
           </button>
         </div>
       </div>

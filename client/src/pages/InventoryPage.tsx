@@ -141,7 +141,7 @@ export function InventoryPage({ products, movements }: InventoryPageProps) {
       unit: form.unit.trim() || 'Pack',
       costPrice: Math.max(0, Number(form.costPrice) || 0),
       sellingPrice: Math.max(0, Number(form.sellingPrice) || 0),
-      quantity: Math.max(0, parseInt(form.quantity, 10) || 0),
+      quantity: Math.max(0, Number(form.quantity) || 0),
       reorderLevel: Math.max(0, parseInt(form.reorderLevel, 10) || 10),
       expiryDate: form.expiryDate,
       batchNumber: form.batchNumber.trim(),
@@ -168,13 +168,13 @@ export function InventoryPage({ products, movements }: InventoryPageProps) {
   const handleAdjustSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!adjustTarget || !pharmacy || !user) return;
-    const rawQty = parseInt(adjustQty, 10);
+    const rawQty = Number(adjustQty);
     if (!rawQty || rawQty <= 0) return;
 
     const now = new Date().toISOString();
     const change = adjustType === 'restock' ? rawQty : -rawQty;
     const prevQty = adjustTarget.quantity;
-    const newQty = Math.max(0, prevQty + change);
+    const newQty = Math.max(0, Math.round((prevQty + change) * 1000) / 1000);
     const unitCost = Math.max(0, Number(adjustCost) || adjustTarget.costPrice);
 
     const updatedProduct: Product = {
@@ -278,9 +278,12 @@ export function InventoryPage({ products, movements }: InventoryPageProps) {
             : p.quantity <= p.reorderLevel
             ? 'bg-amber-50 text-amber-800 border-amber-200'
             : 'bg-emerald-50 text-emerald-700 border-emerald-200';
+        const formattedQty = Number.isInteger(p.quantity)
+          ? p.quantity
+          : Number(p.quantity.toFixed(2));
         return (
           <span className={`inline-flex px-2 py-0.5 rounded-md text-xs font-mono-num font-semibold border ${badge}`}>
-            {p.quantity} {p.unit.split(' ')[0]}
+            {formattedQty} {p.unit.split(' ')[0]}
           </span>
         );
       },
@@ -649,6 +652,7 @@ export function InventoryPage({ products, movements }: InventoryPageProps) {
                 type="number"
                 required
                 min="0"
+                step="any"
                 value={form.quantity}
                 onChange={(e) => setForm({ ...form, quantity: e.target.value })}
                 className="w-full px-3 py-2 text-sm font-mono-num bg-[#F7F8F7] border border-[#E4E7E5] rounded-lg focus:outline-none focus:bg-white focus:border-brand"
@@ -754,7 +758,8 @@ export function InventoryPage({ products, movements }: InventoryPageProps) {
               <input
                 type="number"
                 required
-                min="1"
+                min="0.01"
+                step="any"
                 value={adjustQty}
                 onChange={(e) => setAdjustQty(e.target.value)}
                 placeholder="e.g. 50"

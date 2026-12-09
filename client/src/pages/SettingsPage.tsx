@@ -18,6 +18,7 @@ import { apiRequest, getConfiguredApiBase, setConfiguredApiBase } from '../sync/
 import { syncEngine } from '../sync/syncEngine';
 import { APP_VERSION_NAME } from '../config/appVersion';
 import { BRAND_ACCENTS, CURRENCIES, type PharmacyProfile } from '../types';
+import { downloadOrShareTextFile } from '../utils/exportHelper';
 import { formatDateTime } from '../utils/format';
 
 interface StaffRow {
@@ -205,13 +206,12 @@ export function SettingsPage() {
       expenses,
       movements,
     };
-    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `shelfcare-backup-${new Date().toISOString().slice(0, 10)}.json`;
-    a.click();
-    URL.revokeObjectURL(url);
+    await downloadOrShareTextFile(
+      `shelfcare-backup-${new Date().toISOString().slice(0, 10)}.json`,
+      JSON.stringify(payload, null, 2),
+      'application/json',
+      'ShelfCare Backup'
+    );
   };
 
   const handleChangePassword = async (e: React.FormEvent) => {

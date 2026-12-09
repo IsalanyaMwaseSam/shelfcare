@@ -1,5 +1,6 @@
-import React, { useEffect } from 'react';
+import React, { useEffect, useId } from 'react';
 import { X } from 'lucide-react';
+import { registerOpenModal } from '../utils/backHandler';
 
 interface ModalProps {
   open: boolean;
@@ -18,14 +19,20 @@ const WIDTHS = {
 };
 
 export function Modal({ open, onClose, title, subtitle, maxWidth = 'md', children }: ModalProps) {
+  const modalId = useId();
+
   useEffect(() => {
     if (!open) return;
+    const unregister = registerOpenModal(modalId, onClose);
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') onClose();
     };
     window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [open, onClose]);
+    return () => {
+      unregister();
+      window.removeEventListener('keydown', onKey);
+    };
+  }, [open, onClose, modalId]);
 
   if (!open) return null;
 
