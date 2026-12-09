@@ -1,3 +1,4 @@
+*.tsbuildinfo
 node_modules/
 dist/
 server/data/
@@ -7,6 +8,7 @@ server/data/
 *.r2snap
 *.apk
 .env
+render.env
 server/.env
 client/.env
 .env.local

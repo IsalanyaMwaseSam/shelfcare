@@ -3,7 +3,7 @@ services:
     name: shelfcare
     runtime: node
     plan: free
-    buildCommand: npm install && npm run install:all && npm run build
+    buildCommand: npm install --include=dev && npm run install:all && npm run build
     startCommand: npm start
     healthCheckPath: /api/health
     envVars:

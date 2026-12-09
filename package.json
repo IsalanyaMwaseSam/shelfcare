@@ -4,7 +4,7 @@
   "private": true,
   "description": "Offline-first pharmacy sales, stock, expense, and profit platform for web, Android, and iOS.",
   "scripts": {
-    "install:all": "npm install --prefix server && npm install --prefix client",
+    "install:all": "npm install --include=dev --prefix server && npm install --include=dev --prefix client",
     "dev": "npx concurrently -n API,APP -c teal,blue \"npm run dev --prefix server\" \"npm run dev --prefix client\"",
     "dev:server": "npm run dev --prefix server",
     "dev:client": "npm run dev --prefix client",
