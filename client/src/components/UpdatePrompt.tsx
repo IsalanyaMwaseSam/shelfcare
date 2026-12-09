@@ -18,9 +18,10 @@ export interface AppReleaseInfo {
 
 interface UpdatePromptProps {
   triggerKey?: string;
+  allowSkipForce?: boolean;
 }
 
-export function UpdatePrompt({ triggerKey }: UpdatePromptProps) {
+export function UpdatePrompt({ triggerKey, allowSkipForce = false }: UpdatePromptProps) {
   const [release, setRelease] = useState<AppReleaseInfo | null>(null);
   const [dismissed, setDismissed] = useState(false);
 
@@ -53,7 +54,9 @@ export function UpdatePrompt({ triggerKey }: UpdatePromptProps) {
     };
   }, [isNativeAndroid, triggerKey]);
 
-  if (!isNativeAndroid || !release || (!release.forceUpdate && dismissed)) return null;
+  const isBlocking = Boolean(release?.forceUpdate) && !allowSkipForce;
+
+  if (!isNativeAndroid || !release || (!isBlocking && dismissed)) return null;
 
   const resolvedUrl = release.downloadUrl.startsWith('http')
     ? release.downloadUrl
@@ -65,7 +68,7 @@ export function UpdatePrompt({ triggerKey }: UpdatePromptProps) {
     window.open(resolvedUrl, '_system');
   };
 
-  if (release.forceUpdate) {
+  if (isBlocking) {
     return (
       <div className="fixed inset-0 z-[70] flex items-center justify-center bg-[#11181C]/60 backdrop-blur-xs p-4">
         <div className="w-full max-w-md bg-white border border-[#E4E7E5] rounded-2xl p-6 shadow-2xl space-y-4">

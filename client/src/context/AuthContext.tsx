@@ -118,6 +118,14 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
         if (cachedUserMeta?.value && token) {
           const cachedUser = cachedUserMeta.value as UserProfile;
+
+          // Clear any legacy offline Super Admin session so admin always signs in live to cloud
+          if (cachedUser.role === 'super_admin' && token.startsWith('offline_') && hasRemoteServer()) {
+            setStoredToken(null);
+            await localDb.meta.delete('active_user');
+            return;
+          }
+
           let cachedPharmacy: PharmacyProfile | null = null;
           if (typeof cachedPhIdMeta?.value === 'string') {
             cachedPharmacy = (await localDb.pharmacies.get(cachedPhIdMeta.value)) ?? null;

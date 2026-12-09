@@ -76,7 +76,7 @@ function WorkspaceApp() {
 
   return (
     <>
-      <UpdatePrompt triggerKey={user.id} />
+      <UpdatePrompt triggerKey={user.id} allowSkipForce={user.role === 'super_admin'} />
       <Layout activeTab={activeTab} onChangeTab={setActiveTab} lowStockCount={lowStockCount}>
         {user.role === 'super_admin' ? (
           <SuperAdminPage />

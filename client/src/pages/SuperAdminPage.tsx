@@ -13,7 +13,8 @@ import {
   Users,
 } from 'lucide-react';
 import { localDb } from '../db/localDb';
-import { apiRequest, getApiUrl, getStoredToken } from '../sync/apiClient';
+import { apiRequest, getApiUrl, getConfiguredApiBase, getStoredToken, hasRemoteServer } from '../sync/apiClient';
+import { useAuth } from '../context/AuthContext';
 import { APP_VERSION_CODE, APP_VERSION_NAME } from '../config/appVersion';
 import type { AppReleaseInfo } from '../components/UpdatePrompt';
 import { DataTable, type Column } from '../components/DataTable';
@@ -88,9 +89,11 @@ interface OverviewResponse {
 }
 
 export function SuperAdminPage() {
+  const { logout } = useAuth();
   const [data, setData] = useState<OverviewResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [sessionExpired, setSessionExpired] = useState(false);
   const [tab, setTab] = useState<'pharmacies' | 'users' | 'sync' | 'audit' | 'releases'>('pharmacies');
   const [releases, setReleases] = useState<AppReleaseInfo[]>([]);
   const [releaseForm, setReleaseForm] = useState({
@@ -124,6 +127,7 @@ export function SuperAdminPage() {
   const loadOverview = useCallback(async () => {
     setLoading(true);
     setError(null);
+    setSessionExpired(false);
     try {
       const [res, relRes] = await Promise.all([
         apiRequest<OverviewResponse>('/api/admin/overview'),
@@ -136,7 +140,23 @@ export function SuperAdminPage() {
         setReleaseForm((f) => ({ ...f, versionCode: String(nextCode) }));
       }
     } catch (err) {
-      // Offline / standalone mobile preview fallback built from local IndexedDB
+      const status = err instanceof Error && 'status' in err ? (err as { status: number }).status : 0;
+      if (status === 401 || status === 403) {
+        setSessionExpired(true);
+        setError('Your admin session expired or was created offline. Tap "Sign out & sign in" to connect to your live cloud pharmacies.');
+        setLoading(false);
+        return;
+      }
+      if (hasRemoteServer()) {
+        const serverLabel = getConfiguredApiBase() || window.location.origin;
+        setError(
+          `Could not reach ${serverLabel}. If your Render server was sleeping, wait a few seconds and tap Refresh.`
+        );
+        setLoading(false);
+        return;
+      }
+
+      // Standalone local fallback only when no remote server URL exists
       const [localPharmacies, localProducts, localSales] = await Promise.all([
         localDb.pharmacies.toArray(),
         localDb.products.toArray(),
@@ -175,34 +195,11 @@ export function SuperAdminPage() {
             createdAt: p.updatedAt,
           };
         }),
-        users: [
-          {
-            id: 'local-admin',
-            fullName: 'Platform Administrator',
-            email: 'admin@shelfcare.app',
-            phone: '+256 772 000 001',
-            role: 'super_admin',
-            isActive: true,
-            pharmacyName: 'Platform',
-            lastLoginAt: new Date().toISOString(),
-            createdAt: new Date().toISOString(),
-          },
-          ...localPharmacies.map((p) => ({
-            id: `owner-${p.id}`,
-            fullName: p.name === 'Ntinda Care Pharmacy' ? 'Sarah Namukasa' : 'Pharmacy Owner',
-            email: p.email || 'owner@pharmacy.ug',
-            phone: p.phone,
-            role: 'owner',
-            isActive: true,
-            pharmacyName: p.name,
-            lastLoginAt: p.updatedAt,
-            createdAt: p.updatedAt,
-          })),
-        ],
+        users: [],
         syncLogs: [],
         auditLogs: [],
       });
-      setError('Offline preview mode — connect a Sync Server URL to manage live cloud pharmacies.');
+      setError('No sync server URL configured on this build.');
     } finally {
       setLoading(false);
     }
@@ -532,8 +529,17 @@ export function SuperAdminPage() {
       </div>
 
       {error && (
-        <div className="px-4 py-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs font-medium">
-          {error}
+        <div className="px-4 py-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs font-medium flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+          <span>{error}</span>
+          {sessionExpired && (
+            <button
+              type="button"
+              onClick={logout}
+              className="px-3 py-1.5 rounded-lg bg-rose-700 text-white font-semibold shrink-0 self-start sm:self-auto"
+            >
+              Sign out &amp; sign in
+            </button>
+          )}
         </div>
       )}
 

@@ -70,7 +70,8 @@ export async function apiRequest<T>(
   let response: Response;
   try {
     const controller = new AbortController();
-    const timeoutId = window.setTimeout(() => controller.abort(), 8000);
+    // 45s timeout accommodates Render free-tier cold starts without falsely triggering offline mode
+    const timeoutId = window.setTimeout(() => controller.abort(), 45_000);
     response = await fetch(getApiUrl(path), {
       ...options,
       headers,

@@ -11,6 +11,7 @@ import {
   WifiOff,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
+import { APP_VERSION_CODE, APP_VERSION_NAME } from '../config/appVersion';
 import { BRAND_ACCENTS, CURRENCIES } from '../types';
 
 const DEFAULT_PAYMENTS = ['Cash', 'MTN MoMo', 'Airtel Money', 'Card', 'Insurance', 'Bank Transfer'];
@@ -523,6 +524,9 @@ export function AuthPage() {
               </form>
             )}
           </div>
+          <p className="text-center text-[11px] font-mono-num text-[#7D8883]">
+            ShelfCare v{APP_VERSION_NAME} (build {APP_VERSION_CODE})
+          </p>
         </div>
       </div>
     </div>
