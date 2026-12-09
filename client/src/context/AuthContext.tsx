@@ -13,6 +13,7 @@ interface OfflineCredentialRecord {
   email: string;
   salt: string;
   digest: string;
+  token?: string;
   user: UserProfile;
   pharmacy: PharmacyProfile | null;
 }
@@ -84,7 +85,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     return syncEngine.subscribe(setSyncState);
   }, []);
 
-  const persistSessionCache = useCallback(async (u: UserProfile, ph: PharmacyProfile | null, rawPassword?: string) => {
+  const persistSessionCache = useCallback(async (u: UserProfile, ph: PharmacyProfile | null, rawPassword?: string, token?: string) => {
     await localDb.meta.put({ key: 'active_user', value: u });
     if (ph) {
       await localDb.pharmacies.put(ph);
@@ -99,6 +100,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         email: u.email.toLowerCase(),
         salt,
         digest,
+        token,
         user: u,
         pharmacy: ph,
       };
@@ -184,7 +186,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         setUser(res.user);
         setPharmacy(res.pharmacy);
         applyBrandAccent(res.pharmacy?.accentColor);
-        await persistSessionCache(res.user, res.pharmacy, password);
+        await persistSessionCache(res.user, res.pharmacy, password, res.token);
 
         if (res.user.pharmacyId) {
           syncEngine.start(res.user.pharmacyId, (updatedPh) => {
@@ -207,7 +209,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
             const check = await sha256Hex(`${cred.salt}:${normalized}:${password}`);
             if (check === cred.digest) {
               const latestPh = cred.pharmacy ? (await localDb.pharmacies.get(cred.pharmacy.id)) ?? cred.pharmacy : null;
-              setStoredToken(`offline_${cred.user.id}`);
+              setStoredToken(cred.token || `offline_${cred.user.id}`);
               setUser(cred.user);
               setPharmacy(latestPh);
               applyBrandAccent(latestPh?.accentColor);
@@ -261,7 +263,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         setUser(res.user);
         setPharmacy(res.pharmacy);
         applyBrandAccent(res.pharmacy.accentColor);
-        await persistSessionCache(res.user, res.pharmacy, input.password);
+        await persistSessionCache(res.user, res.pharmacy, input.password, res.token);
 
         if (res.user.pharmacyId) {
           syncEngine.start(res.user.pharmacyId, (updatedPh) => {

@@ -34,7 +34,7 @@ export const config = {
   port: Number(process.env.PORT || 4000),
   nodeEnv: process.env.NODE_ENV || 'development',
   jwtSecret: resolveJwtSecret(),
-  jwtAccessExpiresIn: '7d' as const,
+  jwtAccessExpiresIn: '30d' as const,
   corsOrigin: process.env.CORS_ORIGIN || '*',
   dbPath,
   r2: {
