@@ -1,0 +1,16 @@
+node_modules/
+dist/
+server/data/
+*.db
+*.db-wal
+*.db-shm
+*.r2snap
+*.apk
+.env
+server/.env
+client/.env
+.env.local
+.env.production
+client/.env.production
+client/android/
+client/ios/

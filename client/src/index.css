@@ -1,0 +1,74 @@
+@import "tailwindcss";
+
+:root {
+  --brand: #0F6E5D;
+  --brand-soft: color-mix(in srgb, var(--brand) 10%, white);
+  --brand-hover: color-mix(in srgb, var(--brand) 88%, black);
+  --surface: #FFFFFF;
+  --canvas: #F7F8F7;
+  --border: #E4E7E5;
+  --ink: #11181C;
+  --muted: #5B6561;
+}
+
+@layer base {
+  body {
+    font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+    background-color: var(--canvas);
+    color: var(--ink);
+    -webkit-font-smoothing: antialiased;
+  }
+
+  .font-mono-num {
+    font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+.bg-brand {
+  background-color: var(--brand);
+}
+.bg-brand:hover {
+  background-color: var(--brand-hover);
+}
+.bg-brand-soft {
+  background-color: var(--brand-soft);
+}
+.text-brand {
+  color: var(--brand);
+}
+.border-brand {
+  border-color: var(--brand);
+}
+.ring-brand {
+  --tw-ring-color: var(--brand);
+}
+
+/* Custom thin scrollbars */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: #D4D9D6;
+  border-radius: 9999px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: #AEB6B1;
+}
+
+/* Clean print formatting for branded receipts & P&L reports */
+@media print {
+  body {
+    background: #FFFFFF !important;
+  }
+  .no-print {
+    display: none !important;
+  }
+  .print-only {
+    display: block !important;
+  }
+}

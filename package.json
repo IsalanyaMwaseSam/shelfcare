@@ -1,0 +1,18 @@
+{
+  "name": "shelfcare",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Offline-first pharmacy sales, stock, expense, and profit platform for web, Android, and iOS.",
+  "scripts": {
+    "install:all": "npm install --prefix server && npm install --prefix client",
+    "dev": "npx concurrently -n API,APP -c teal,blue \"npm run dev --prefix server\" \"npm run dev --prefix client\"",
+    "dev:server": "npm run dev --prefix server",
+    "dev:client": "npm run dev --prefix client",
+    "build": "npm run build --prefix client && npm run build --prefix server",
+    "start": "npm run start --prefix server",
+    "mobile:sync": "npm run build --prefix client && npm run cap:sync --prefix client"
+  },
+  "devDependencies": {
+    "concurrently": "^9.1.2"
+  }
+}
