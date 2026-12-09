@@ -3,7 +3,6 @@ import { localDb, saveProductOffline } from '../db/localDb';
 import { buildStarterProducts } from '../db/starterCatalog';
 import {
   ensureOfflineUgandaDemoData,
-  UGANDA_DEMO_ADMIN,
   UGANDA_DEMO_OWNER,
 } from '../db/offlineSeed';
 import { apiRequest, getStoredToken, hasRemoteServer, setStoredToken } from '../sync/apiClient';
@@ -224,7 +223,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
             }
           }
 
-          // 2. Built-in Ugandan sample pharmacy & Super Admin offline preview for standalone APK
+          // 2. Built-in Ugandan sample pharmacy offline preview for standalone APK
           if (normalized === 'sarah@ntindapharmacy.ug' && password === 'Pharmacy@2026') {
             const demoPharmacy = await ensureOfflineUgandaDemoData();
             setStoredToken(`offline_${UGANDA_DEMO_OWNER.id}`);
@@ -239,17 +238,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
             return { offline: true };
           }
 
-          if (normalized === 'admin@shelfcare.app' && password === 'Admin@ShelfCare2026') {
-            await ensureOfflineUgandaDemoData();
-            setStoredToken(`offline_${UGANDA_DEMO_ADMIN.id}`);
-            setUser(UGANDA_DEMO_ADMIN);
-            setPharmacy(null);
-            applyBrandAccent('#0F6E5D');
-            await persistSessionCache(UGANDA_DEMO_ADMIN, null, password);
-            return { offline: true };
-          }
-
-          throw new Error('Incorrect email or password for offline access. Use the test account buttons or register a pharmacy below.');
+          throw new Error('You are offline or no sync server is connected. Connect to internet for admin login, or sign in with a cached pharmacy account.');
         }
         throw err;
       }

@@ -11,6 +11,7 @@ import { syncRouter } from './routes/sync.js';
 import { pharmacyRouter } from './routes/pharmacy.js';
 import { adminRouter } from './routes/admin.js';
 import { uploadsRouter } from './routes/uploads.js';
+import { releasesRouter } from './routes/releases.js';
 
 seedInitialData();
 
@@ -54,6 +55,7 @@ app.use('/api/sync', syncRouter);
 app.use('/api/pharmacy', pharmacyRouter);
 app.use('/api/admin', adminRouter);
 app.use('/api/uploads', uploadsRouter);
+app.use('/api/releases', releasesRouter);
 
 // Serve built client bundle in production so one server hosts both web app & API
 const clientDist = path.resolve(process.cwd(), '../client/dist');

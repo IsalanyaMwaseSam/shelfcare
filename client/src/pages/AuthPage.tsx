@@ -109,16 +109,11 @@ export function AuthPage() {
     }
   };
 
-  const fillDemo = (type: 'owner' | 'admin') => {
+  const fillDemo = () => {
     setMode('login');
     setError(null);
-    if (type === 'owner') {
-      setEmail('sarah@ntindapharmacy.ug');
-      setPassword('Pharmacy@2026');
-    } else {
-      setEmail('admin@shelfcare.app');
-      setPassword('Admin@ShelfCare2026');
-    }
+    setEmail('sarah@ntindapharmacy.ug');
+    setPassword('Pharmacy@2026');
   };
 
   return (
@@ -286,26 +281,16 @@ export function AuthPage() {
 
                 <div className="pt-4 border-t border-[#ECEFEE] space-y-2">
                   <p className="text-[11px] font-medium uppercase tracking-wider text-[#7D8883]">
-                    Quick test accounts
+                    Explore with sample shop
                   </p>
-                  <div className="grid grid-cols-2 gap-2">
-                    <button
-                      type="button"
-                      onClick={() => fillDemo('owner')}
-                      className="px-3 py-2 rounded-lg border border-[#E4E7E5] bg-[#FAFBFA] hover:bg-[#F1F4F3] text-left transition-colors"
-                    >
-                      <p className="text-xs font-semibold text-[#11181C]">Ntinda Pharmacy (UG)</p>
-                      <p className="text-[11px] text-[#5B6561]">UGX counter &amp; stock demo</p>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => fillDemo('admin')}
-                      className="px-3 py-2 rounded-lg border border-[#E4E7E5] bg-[#FAFBFA] hover:bg-[#F1F4F3] text-left transition-colors"
-                    >
-                      <p className="text-xs font-semibold text-[#11181C]">Super Admin</p>
-                      <p className="text-[11px] text-[#5B6561]">Platform admin portal</p>
-                    </button>
-                  </div>
+                  <button
+                    type="button"
+                    onClick={fillDemo}
+                    className="w-full px-3.5 py-2.5 rounded-lg border border-[#E4E7E5] bg-[#FAFBFA] hover:bg-[#F1F4F3] text-left transition-colors"
+                  >
+                    <p className="text-xs font-semibold text-[#11181C]">Ntinda Care Pharmacy &amp; Mart (Uganda Demo)</p>
+                    <p className="text-[11px] text-[#5B6561]">Preview UGX sales, cough syrups, perfumes, stock &amp; profit reports</p>
+                  </button>
                 </div>
               </form>
             ) : (

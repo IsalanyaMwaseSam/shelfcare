@@ -139,6 +139,19 @@ export function initSchema(db: DatabaseSync): void {
       created_at TEXT NOT NULL
     );
 
+    CREATE TABLE IF NOT EXISTS app_releases (
+      id TEXT PRIMARY KEY,
+      platform TEXT NOT NULL DEFAULT 'android',
+      version_name TEXT NOT NULL,
+      version_code INTEGER NOT NULL,
+      download_url TEXT NOT NULL,
+      release_notes TEXT DEFAULT '',
+      force_update INTEGER NOT NULL DEFAULT 0,
+      file_size_bytes INTEGER NOT NULL DEFAULT 0,
+      published_by TEXT DEFAULT '',
+      created_at TEXT NOT NULL
+    );
+
     CREATE INDEX IF NOT EXISTS idx_products_pharmacy ON products(pharmacy_id, updated_at);
     CREATE INDEX IF NOT EXISTS idx_products_barcode ON products(pharmacy_id, barcode);
     CREATE INDEX IF NOT EXISTS idx_sales_pharmacy ON sales(pharmacy_id, sold_at);

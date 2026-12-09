@@ -131,6 +131,36 @@ export async function uploadDataUrlImageToR2(
   };
 }
 
+export async function uploadApkBufferToR2(
+  buffer: Buffer,
+  filename: string
+): Promise<{ downloadUrl: string; key: string; fileSizeBytes: number }> {
+  const s3 = getR2Client();
+  if (!s3) {
+    throw new Error('Cloudflare R2 is not configured. Enter a direct download URL instead, or configure R2 variables.');
+  }
+  const safeName = filename.replace(/[^a-zA-Z0-9._-]/g, '-');
+  const finalName = safeName.endsWith('.apk') ? safeName : `${safeName}.apk`;
+  const uniqueFile = `${Date.now()}-${finalName}`;
+  const key = `releases/${uniqueFile}`;
+
+  await s3.send(
+    new PutObjectCommand({
+      Bucket: config.r2.bucketName,
+      Key: key,
+      Body: buffer,
+      ContentType: 'application/vnd.android.package-archive',
+      CacheControl: 'public, max-age=86400',
+    })
+  );
+
+  return {
+    downloadUrl: config.r2.publicUrl ? `${config.r2.publicUrl}/${key}` : `/api/releases/download/${uniqueFile}`,
+    key,
+    fileSizeBytes: buffer.length,
+  };
+}
+
 export async function getObjectFromR2(key: string): Promise<{ body: Buffer; contentType: string } | null> {
   const s3 = getR2Client();
   if (!s3) return null;

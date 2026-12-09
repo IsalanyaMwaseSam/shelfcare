@@ -2,14 +2,20 @@ import React, { useCallback, useEffect, useState } from 'react';
 import {
   Activity,
   Building2,
+  Download,
   KeyRound,
   Plus,
   RefreshCw,
   ShieldCheck,
+  Smartphone,
+  Trash2,
+  Upload,
   Users,
 } from 'lucide-react';
 import { localDb } from '../db/localDb';
-import { apiRequest } from '../sync/apiClient';
+import { apiRequest, getApiUrl, getStoredToken } from '../sync/apiClient';
+import { APP_VERSION_CODE, APP_VERSION_NAME } from '../config/appVersion';
+import type { AppReleaseInfo } from '../components/UpdatePrompt';
 import { DataTable, type Column } from '../components/DataTable';
 import { Modal } from '../components/Modal';
 import { CURRENCIES } from '../types';
@@ -85,7 +91,18 @@ export function SuperAdminPage() {
   const [data, setData] = useState<OverviewResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [tab, setTab] = useState<'pharmacies' | 'users' | 'sync' | 'audit'>('pharmacies');
+  const [tab, setTab] = useState<'pharmacies' | 'users' | 'sync' | 'audit' | 'releases'>('pharmacies');
+  const [releases, setReleases] = useState<AppReleaseInfo[]>([]);
+  const [releaseForm, setReleaseForm] = useState({
+    versionName: '1.1.0',
+    versionCode: String(APP_VERSION_CODE + 1),
+    downloadUrl: '',
+    releaseNotes: '',
+    forceUpdate: false,
+    fileSizeBytes: 0,
+  });
+  const [uploadingApk, setUploadingApk] = useState(false);
+  const [releaseMsg, setReleaseMsg] = useState<string | null>(null);
 
   // Onboard new pharmacy modal
   const [createOpen, setCreateOpen] = useState(false);
@@ -108,8 +125,16 @@ export function SuperAdminPage() {
     setLoading(true);
     setError(null);
     try {
-      const res = await apiRequest<OverviewResponse>('/api/admin/overview');
+      const [res, relRes] = await Promise.all([
+        apiRequest<OverviewResponse>('/api/admin/overview'),
+        apiRequest<{ releases: AppReleaseInfo[] }>('/api/releases').catch(() => ({ releases: [] })),
+      ]);
       setData(res);
+      setReleases(relRes.releases);
+      if (relRes.releases.length > 0) {
+        const nextCode = relRes.releases[0].versionCode + 1;
+        setReleaseForm((f) => ({ ...f, versionCode: String(nextCode) }));
+      }
     } catch (err) {
       // Offline / standalone mobile preview fallback built from local IndexedDB
       const [localPharmacies, localProducts, localSales] = await Promise.all([
@@ -237,6 +262,77 @@ export function SuperAdminPage() {
     });
     setResetUser(null);
     setNewPassword('');
+    await loadOverview();
+  };
+
+  const handleApkFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setUploadingApk(true);
+    setReleaseMsg(null);
+    setError(null);
+    try {
+      const token = getStoredToken();
+      const response = await fetch(getApiUrl('/api/releases/upload-apk'), {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/octet-stream',
+          'x-filename': file.name,
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
+        body: file,
+      });
+      const json = (await response.json()) as { downloadUrl?: string; fileSizeBytes?: number; error?: string };
+      if (!response.ok || !json.downloadUrl) {
+        throw new Error(json.error || 'APK upload failed');
+      }
+      setReleaseForm((f) => ({
+        ...f,
+        downloadUrl: json.downloadUrl!,
+        fileSizeBytes: json.fileSizeBytes || file.size,
+      }));
+      setReleaseMsg(`Uploaded ${file.name} (${(file.size / (1024 * 1024)).toFixed(2)} MB) to Cloudflare R2.`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not upload APK');
+    } finally {
+      setUploadingApk(false);
+    }
+  };
+
+  const handlePublishRelease = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError(null);
+    setReleaseMsg(null);
+    try {
+      await apiRequest('/api/releases', {
+        method: 'POST',
+        body: JSON.stringify({
+          platform: 'android',
+          versionName: releaseForm.versionName.trim(),
+          versionCode: parseInt(releaseForm.versionCode, 10) || 2,
+          downloadUrl: releaseForm.downloadUrl.trim(),
+          releaseNotes: releaseForm.releaseNotes.trim(),
+          forceUpdate: releaseForm.forceUpdate,
+          fileSizeBytes: releaseForm.fileSizeBytes,
+        }),
+      });
+      setReleaseForm((f) => ({
+        ...f,
+        versionName: '',
+        downloadUrl: '',
+        releaseNotes: '',
+        forceUpdate: false,
+        fileSizeBytes: 0,
+      }));
+      setReleaseMsg('New APK version published. Users will be prompted automatically when they sign in or open the app.');
+      await loadOverview();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not publish release');
+    }
+  };
+
+  const handleDeleteRelease = async (id: string) => {
+    await apiRequest(`/api/releases/${id}`, { method: 'DELETE' });
     await loadOverview();
   };
 
@@ -485,6 +581,7 @@ export function SuperAdminPage() {
           [
             { id: 'pharmacies', label: `Pharmacies (${data?.pharmacies.length ?? 0})` },
             { id: 'users', label: `Users (${data?.users.length ?? 0})` },
+            { id: 'releases', label: `App Updates (${releases.length})` },
             { id: 'sync', label: 'Sync Logs' },
             { id: 'audit', label: 'Audit Trail' },
           ] as const
@@ -552,6 +649,177 @@ export function SuperAdminPage() {
             a.userName.toLowerCase().includes(q)
           }
         />
+      )}
+
+      {tab === 'releases' && (
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+          <form
+            onSubmit={handlePublishRelease}
+            className="lg:col-span-5 bg-white border border-[#E4E7E5] rounded-2xl p-5 space-y-4"
+          >
+            <div className="flex items-center gap-2">
+              <Smartphone className="w-4 h-4 text-brand" />
+              <div>
+                <h3 className="text-sm font-semibold text-[#11181C]">Publish Android APK Update</h3>
+                <p className="text-[11px] text-[#5B6561]">
+                  Current web/app base version: v{APP_VERSION_NAME} (code {APP_VERSION_CODE})
+                </p>
+              </div>
+            </div>
+
+            {releaseMsg && (
+              <div className="px-3.5 py-2.5 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-medium">
+                {releaseMsg}
+              </div>
+            )}
+
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs font-medium text-[#3B4440] mb-1">Version Name *</label>
+                <input
+                  type="text"
+                  required
+                  value={releaseForm.versionName}
+                  onChange={(e) => setReleaseForm({ ...releaseForm, versionName: e.target.value })}
+                  placeholder="e.g. 1.1.0"
+                  className="w-full px-3 py-2 text-sm font-mono-num bg-[#F7F8F7] border border-[#E4E7E5] rounded-lg focus:outline-none focus:bg-white focus:border-brand"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-[#3B4440] mb-1">Version Code *</label>
+                <input
+                  type="number"
+                  required
+                  min="1"
+                  value={releaseForm.versionCode}
+                  onChange={(e) => setReleaseForm({ ...releaseForm, versionCode: e.target.value })}
+                  className="w-full px-3 py-2 text-sm font-mono-num bg-[#F7F8F7] border border-[#E4E7E5] rounded-lg focus:outline-none focus:bg-white focus:border-brand"
+                />
+              </div>
+            </div>
+
+            <div className="space-y-2">
+              <label className="block text-xs font-medium text-[#3B4440]">Upload APK to Cloudflare R2</label>
+              <label className="flex items-center justify-center gap-2 px-4 py-3 rounded-xl border border-dashed border-[#C7D0CC] bg-[#FAFBFA] hover:bg-[#F2F5F4] text-xs font-semibold text-[#3B4440] cursor-pointer transition-colors">
+                <Upload className="w-4 h-4 text-brand" />
+                <span>{uploadingApk ? 'Uploading APK to R2...' : 'Choose .apk file to upload (max 40 MB)'}</span>
+                <input
+                  type="file"
+                  accept=".apk,application/vnd.android.package-archive"
+                  disabled={uploadingApk}
+                  onChange={(e) => void handleApkFileUpload(e)}
+                  className="hidden"
+                />
+              </label>
+            </div>
+
+            <div>
+              <label className="block text-xs font-medium text-[#3B4440] mb-1">Or Direct APK Download URL *</label>
+              <input
+                type="text"
+                required
+                value={releaseForm.downloadUrl}
+                onChange={(e) => setReleaseForm({ ...releaseForm, downloadUrl: e.target.value })}
+                placeholder="/api/releases/download/... or https://..."
+                className="w-full px-3 py-2 text-xs font-mono-num bg-[#F7F8F7] border border-[#E4E7E5] rounded-lg focus:outline-none focus:bg-white focus:border-brand"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-medium text-[#3B4440] mb-1">What&apos;s New (Release Notes)</label>
+              <textarea
+                rows={3}
+                value={releaseForm.releaseNotes}
+                onChange={(e) => setReleaseForm({ ...releaseForm, releaseNotes: e.target.value })}
+                placeholder="e.g. Faster barcode scanner, improved receipt printing, bug fixes"
+                className="w-full px-3 py-2 text-xs bg-[#F7F8F7] border border-[#E4E7E5] rounded-lg focus:outline-none focus:bg-white focus:border-brand"
+              />
+            </div>
+
+            <label className="flex items-start gap-2.5 p-3 rounded-xl bg-[#F7F8F7] border border-[#ECEFEE] cursor-pointer">
+              <input
+                type="checkbox"
+                checked={releaseForm.forceUpdate}
+                onChange={(e) => setReleaseForm({ ...releaseForm, forceUpdate: e.target.checked })}
+                className="mt-0.5 rounded accent-brand"
+              />
+              <span className="text-xs text-[#3B4440]">
+                <strong className="text-[#11181C]">Require update on login</strong> — prompts users immediately with a mandatory download screen until they install this version.
+              </span>
+            </label>
+
+            <button
+              type="submit"
+              disabled={uploadingApk}
+              className="w-full py-2.5 rounded-lg text-sm font-semibold text-white bg-brand disabled:opacity-50"
+            >
+              Publish Release
+            </button>
+          </form>
+
+          <div className="lg:col-span-7 bg-white border border-[#E4E7E5] rounded-2xl overflow-hidden">
+            <div className="px-5 py-3.5 border-b border-[#ECEFEE]">
+              <h3 className="text-sm font-semibold text-[#11181C]">Published APK Versions</h3>
+            </div>
+            <div className="divide-y divide-[#F0F2F1]">
+              {releases.length === 0 ? (
+                <div className="p-8 text-center">
+                  <p className="text-sm font-medium text-[#11181C]">No APK updates published yet</p>
+                  <p className="text-xs text-[#5B6561] mt-1">
+                    Upload a newer APK on the left — existing phones will automatically see an update prompt on sign-in.
+                  </p>
+                </div>
+              ) : (
+                releases.map((rel) => {
+                  const href = rel.downloadUrl.startsWith('http') ? rel.downloadUrl : getApiUrl(rel.downloadUrl);
+                  return (
+                    <div key={rel.id} className="px-5 py-4 flex items-start justify-between gap-4">
+                      <div className="space-y-1 min-w-0">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <span className="text-sm font-bold font-mono-num text-[#11181C]">v{rel.versionName}</span>
+                          <span className="px-2 py-0.5 rounded-md text-[10px] font-mono-num font-semibold bg-[#F1F3F2] text-[#4B5551]">
+                            Code {rel.versionCode}
+                          </span>
+                          <span
+                            className={`px-2 py-0.5 rounded-md text-[10px] font-semibold ${
+                              rel.forceUpdate ? 'bg-amber-50 text-amber-800 border border-amber-200' : 'bg-emerald-50 text-emerald-700'
+                            }`}
+                          >
+                            {rel.forceUpdate ? 'Required' : 'Optional'}
+                          </span>
+                        </div>
+                        {rel.releaseNotes && <p className="text-xs text-[#5B6561]">{rel.releaseNotes}</p>}
+                        <p className="text-[11px] text-[#7D8883]">
+                          Published {formatDateTime(rel.createdAt)}
+                          {rel.fileSizeBytes > 0 ? ` · ${(rel.fileSizeBytes / (1024 * 1024)).toFixed(2)} MB` : ''}
+                        </p>
+                      </div>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <a
+                          href={href}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-medium border border-[#E4E7E5] hover:bg-[#F7F8F7]"
+                        >
+                          <Download className="w-3.5 h-3.5" />
+                          APK
+                        </a>
+                        <button
+                          type="button"
+                          onClick={() => void handleDeleteRelease(rel.id)}
+                          className="p-1.5 rounded-lg text-[#7D8883] hover:text-rose-700 hover:bg-rose-50"
+                          title="Delete release"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })
+              )}
+            </div>
+          </div>
+        </div>
       )}
 
       {/* Onboard New Pharmacy Modal */}

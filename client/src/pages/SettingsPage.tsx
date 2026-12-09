@@ -16,6 +16,7 @@ import { useAuth } from '../context/AuthContext';
 import { localDb, savePharmacyBrandingOffline } from '../db/localDb';
 import { apiRequest, getConfiguredApiBase, setConfiguredApiBase } from '../sync/apiClient';
 import { syncEngine } from '../sync/syncEngine';
+import { APP_VERSION_NAME } from '../config/appVersion';
 import { BRAND_ACCENTS, CURRENCIES, type PharmacyProfile } from '../types';
 import { formatDateTime } from '../utils/format';
 
@@ -582,11 +583,16 @@ export function SettingsPage() {
 
       {section === 'sync' && (
         <div className="bg-white border border-[#E4E7E5] rounded-2xl p-6 max-w-2xl space-y-5">
-          <div>
-            <h3 className="text-sm font-semibold text-[#11181C]">Offline Storage &amp; Cloud Sync</h3>
-            <p className="text-xs text-[#5B6561] mt-1">
-              All sales, stock updates, and expenses are written to this device first so your counter never stalls without data.
-            </p>
+          <div className="flex items-start justify-between gap-3">
+            <div>
+              <h3 className="text-sm font-semibold text-[#11181C]">Offline Storage &amp; Cloud Sync</h3>
+              <p className="text-xs text-[#5B6561] mt-1">
+                All sales, stock updates, and expenses are written to this device first so your counter never stalls without data.
+              </p>
+            </div>
+            <span className="px-2.5 py-1 rounded-lg bg-[#F7F8F7] border border-[#E4E7E5] text-[11px] font-mono-num font-semibold text-[#4B5551] shrink-0">
+              v{APP_VERSION_NAME}
+            </span>
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">

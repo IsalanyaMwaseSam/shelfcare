@@ -3,6 +3,7 @@ import { useLiveQuery } from 'dexie-react-hooks';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { localDb } from './db/localDb';
 import { Layout } from './components/Layout';
+import { UpdatePrompt } from './components/UpdatePrompt';
 import { AuthPage } from './pages/AuthPage';
 import { DashboardPage } from './pages/DashboardPage';
 import { SalesPage } from './pages/SalesPage';
@@ -65,31 +66,39 @@ function WorkspaceApp() {
   }
 
   if (!user) {
-    return <AuthPage />;
+    return (
+      <>
+        <UpdatePrompt triggerKey="logged_out" />
+        <AuthPage />
+      </>
+    );
   }
 
   return (
-    <Layout activeTab={activeTab} onChangeTab={setActiveTab} lowStockCount={lowStockCount}>
-      {user.role === 'super_admin' ? (
-        <SuperAdminPage />
-      ) : (
-        <>
-          {activeTab === 'dashboard' && (
-            <DashboardPage
-              products={products}
-              sales={sales}
-              expenses={expenses}
-              onNavigate={setActiveTab}
-            />
-          )}
-          {activeTab === 'sales' && <SalesPage products={products} sales={sales} />}
-          {activeTab === 'inventory' && <InventoryPage products={products} movements={movements} />}
-          {activeTab === 'expenses' && <ExpensesPage expenses={expenses} />}
-          {activeTab === 'reports' && <ReportsPage sales={sales} expenses={expenses} />}
-          {activeTab === 'settings' && <SettingsPage />}
-        </>
-      )}
-    </Layout>
+    <>
+      <UpdatePrompt triggerKey={user.id} />
+      <Layout activeTab={activeTab} onChangeTab={setActiveTab} lowStockCount={lowStockCount}>
+        {user.role === 'super_admin' ? (
+          <SuperAdminPage />
+        ) : (
+          <>
+            {activeTab === 'dashboard' && (
+              <DashboardPage
+                products={products}
+                sales={sales}
+                expenses={expenses}
+                onNavigate={setActiveTab}
+              />
+            )}
+            {activeTab === 'sales' && <SalesPage products={products} sales={sales} />}
+            {activeTab === 'inventory' && <InventoryPage products={products} movements={movements} />}
+            {activeTab === 'expenses' && <ExpensesPage expenses={expenses} />}
+            {activeTab === 'reports' && <ReportsPage sales={sales} expenses={expenses} />}
+            {activeTab === 'settings' && <SettingsPage />}
+          </>
+        )}
+      </Layout>
+    </>
   );
 }
 

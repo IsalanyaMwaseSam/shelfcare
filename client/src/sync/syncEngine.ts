@@ -1,3 +1,6 @@
+import { Capacitor, type PluginListenerHandle } from '@capacitor/core';
+import { App as CapApp } from '@capacitor/app';
+import { Network } from '@capacitor/network';
 import { localDb, getDeviceId } from '../db/localDb';
 import { apiRequest, getStoredToken, hasRemoteServer } from './apiClient';
 import type {
@@ -21,6 +24,7 @@ class SyncEngine {
   };
   private inFlight = false;
   private intervalId: number | null = null;
+  private nativeListeners: PluginListenerHandle[] = [];
   private activePharmacyId: string | null = null;
   private onPharmacyUpdated: ((pharmacy: PharmacyProfile) => void) | null = null;
 
@@ -63,6 +67,22 @@ class SyncEngine {
     window.addEventListener('online', this.handleOnline);
     window.addEventListener('offline', this.handleOffline);
 
+    if (Capacitor.isNativePlatform()) {
+      void Network.addListener('networkStatusChange', (status) => {
+        if (status.connected) {
+          this.handleOnline();
+        } else {
+          this.handleOffline();
+        }
+      }).then((h) => this.nativeListeners.push(h));
+
+      void CapApp.addListener('appStateChange', ({ isActive }) => {
+        if (isActive && navigator.onLine) {
+          void this.syncNow();
+        }
+      }).then((h) => this.nativeListeners.push(h));
+    }
+
     void this.loadLastSyncedAt(pharmacyId);
     void this.syncNow();
 
@@ -76,6 +96,10 @@ class SyncEngine {
   stop() {
     window.removeEventListener('online', this.handleOnline);
     window.removeEventListener('offline', this.handleOffline);
+    for (const handle of this.nativeListeners) {
+      void handle.remove();
+    }
+    this.nativeListeners = [];
     if (this.intervalId !== null) {
       window.clearInterval(this.intervalId);
       this.intervalId = null;
