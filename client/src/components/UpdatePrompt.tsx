@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { Capacitor } from '@capacitor/core';
 import { Download, RefreshCw, X } from 'lucide-react';
 import { APP_VERSION_CODE, APP_VERSION_NAME } from '../config/appVersion';
 import { apiRequest, getApiUrl, hasRemoteServer } from '../sync/apiClient';
@@ -23,7 +24,13 @@ export function UpdatePrompt({ triggerKey }: UpdatePromptProps) {
   const [release, setRelease] = useState<AppReleaseInfo | null>(null);
   const [dismissed, setDismissed] = useState(false);
 
+  // Only show Android APK update prompts inside the installed native mobile app.
+  // Web browsers & PWAs auto-update silently whenever Render deploys.
+  const isNativeAndroid = Capacitor.isNativePlatform() && Capacitor.getPlatform() === 'android';
+
   useEffect(() => {
+    if (!isNativeAndroid) return;
+
     let active = true;
     async function checkUpdate() {
       if (!navigator.onLine || !hasRemoteServer()) return;
@@ -37,22 +44,26 @@ export function UpdatePrompt({ triggerKey }: UpdatePromptProps) {
           setRelease(null);
         }
       } catch {
-        // Offline or unreachable — stay silent and let user work offline
+        // Offline or unreachable — stay silent so counter works offline
       }
     }
     void checkUpdate();
     return () => {
       active = false;
     };
-  }, [triggerKey]);
+  }, [isNativeAndroid, triggerKey]);
 
-  if (!release || (!release.forceUpdate && dismissed)) return null;
+  if (!isNativeAndroid || !release || (!release.forceUpdate && dismissed)) return null;
 
   const resolvedUrl = release.downloadUrl.startsWith('http')
     ? release.downloadUrl
     : getApiUrl(release.downloadUrl);
 
   const sizeLabel = release.fileSizeBytes > 0 ? ` (${(release.fileSizeBytes / (1024 * 1024)).toFixed(1)} MB)` : '';
+
+  const triggerApkDownload = () => {
+    window.open(resolvedUrl, '_system');
+  };
 
   if (release.forceUpdate) {
     return (
@@ -76,15 +87,14 @@ export function UpdatePrompt({ triggerKey }: UpdatePromptProps) {
             </div>
           )}
 
-          <a
-            href={resolvedUrl}
-            target="_blank"
-            rel="noopener noreferrer"
+          <button
+            type="button"
+            onClick={triggerApkDownload}
             className="w-full inline-flex items-center justify-center gap-2 py-2.5 px-4 rounded-xl text-sm font-semibold text-white bg-brand transition-colors"
           >
             <Download className="w-4 h-4" />
             Download Update{sizeLabel}
-          </a>
+          </button>
         </div>
       </div>
     );
@@ -100,15 +110,14 @@ export function UpdatePrompt({ triggerKey }: UpdatePromptProps) {
         </p>
       </div>
       <div className="flex items-center gap-2 shrink-0">
-        <a
-          href={resolvedUrl}
-          target="_blank"
-          rel="noopener noreferrer"
+        <button
+          type="button"
+          onClick={triggerApkDownload}
           className="inline-flex items-center gap-1 px-3 py-1 rounded-lg bg-white text-[#0F3D35] font-semibold hover:bg-emerald-50"
         >
           <Download className="w-3.5 h-3.5" />
           Update{sizeLabel}
-        </a>
+        </button>
         <button
           type="button"
           onClick={() => setDismissed(true)}
