@@ -1,31 +1,39 @@
-import { Capacitor } from '@capacitor/core';
-import { Directory, Encoding, Filesystem } from '@capacitor/filesystem';
-import { Share } from '@capacitor/share';
+import { Capacitor, registerPlugin } from '@capacitor/core';
 import type { PharmacyProfile, Sale } from '../types';
 import { formatDateTime, formatMoney } from './format';
+
+interface ShelfCareFilesPlugin {
+  saveOrShare(options: {
+    filename: string;
+    data: string;
+    mimeType: string;
+    isBase64: boolean;
+    title: string;
+    mode: 'download' | 'share';
+  }): Promise<{ savedToDownloads?: boolean; shared?: boolean; filename?: string }>;
+  printHtml(options: { jobName: string; html: string }): Promise<void>;
+}
+
+const ShelfCareFiles = registerPlugin<ShelfCareFilesPlugin>('ShelfCareFiles');
 
 export async function downloadOrShareTextFile(
   filename: string,
   content: string,
   mimeType = 'text/csv;charset=utf-8;',
-  shareTitle = 'Export File'
+  shareTitle = 'Export File',
+  mode: 'download' | 'share' = 'share'
 ): Promise<void> {
   const isCsv = filename.toLowerCase().endsWith('.csv');
   const finalContent = isCsv && !content.startsWith('\uFEFF') ? `\uFEFF${content}` : content;
 
   if (Capacitor.isNativePlatform()) {
-    const safeName = filename.replace(/[^a-zA-Z0-9._-]/g, '_');
-    const written = await Filesystem.writeFile({
-      path: safeName,
+    await ShelfCareFiles.saveOrShare({
+      filename,
       data: finalContent,
-      directory: Directory.Cache,
-      encoding: Encoding.UTF8,
-    });
-    await Share.share({
+      mimeType: isCsv ? 'text/csv' : mimeType,
+      isBase64: false,
       title: shareTitle,
-      text: shareTitle,
-      files: [written.uri],
-      dialogTitle: shareTitle,
+      mode,
     });
     return;
   }
@@ -64,7 +72,6 @@ function renderReceiptCanvas(sale: Sale, pharmacy: PharmacyProfile | null): HTML
   ctx.fillStyle = '#FFFFFF';
   ctx.fillRect(0, 0, width, height);
 
-  // Subtle top accent bar
   ctx.fillStyle = pharmacy?.accentColor || '#0F6E5D';
   ctx.fillRect(0, 0, width, 12);
 
@@ -185,23 +192,24 @@ function renderReceiptCanvas(sale: Sale, pharmacy: PharmacyProfile | null): HTML
   return canvas;
 }
 
-export async function downloadOrShareReceipt(sale: Sale, pharmacy: PharmacyProfile | null): Promise<void> {
+export async function downloadOrShareReceipt(
+  sale: Sale,
+  pharmacy: PharmacyProfile | null,
+  mode: 'download' | 'share' = 'share'
+): Promise<void> {
   const canvas = renderReceiptCanvas(sale, pharmacy);
   const dataUrl = canvas.toDataURL('image/png');
   const filename = `Receipt-${sale.receiptNumber}.png`;
 
   if (Capacitor.isNativePlatform()) {
     const base64Data = dataUrl.split(',')[1];
-    const written = await Filesystem.writeFile({
-      path: filename,
+    await ShelfCareFiles.saveOrShare({
+      filename,
       data: base64Data,
-      directory: Directory.Cache,
-    });
-    await Share.share({
+      mimeType: 'image/png',
+      isBase64: true,
       title: `Receipt ${sale.receiptNumber}`,
-      text: `${pharmacy?.name || 'ShelfCare'} Receipt ${sale.receiptNumber} — ${formatMoney(sale.total, pharmacy?.currency || 'UGX')}`,
-      files: [written.uri],
-      dialogTitle: `Save or Share Receipt ${sale.receiptNumber}`,
+      mode,
     });
     return;
   }
@@ -214,26 +222,71 @@ export async function downloadOrShareReceipt(sale: Sale, pharmacy: PharmacyProfi
   document.body.removeChild(a);
 }
 
-export async function printOrShareReport(
-  filename: string,
-  textSummary: string
-): Promise<void> {
-  if (Capacitor.isNativePlatform()) {
-    const safeName = filename.replace(/[^a-zA-Z0-9._-]/g, '_');
-    const written = await Filesystem.writeFile({
-      path: safeName,
-      data: textSummary,
-      directory: Directory.Cache,
-      encoding: Encoding.UTF8,
-    });
-    await Share.share({
-      title: 'Profit & Loss Report',
-      text: 'ShelfCare Profit & Loss Report',
-      files: [written.uri],
-      dialogTitle: 'Save or Print Report',
-    });
+function escapeHtml(str: string): string {
+  return str
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+export async function printReceiptDocument(sale: Sale, pharmacy: PharmacyProfile | null): Promise<void> {
+  if (!Capacitor.isNativePlatform()) {
+    window.print();
     return;
   }
 
-  window.print();
+  const currency = pharmacy?.currency || 'UGX';
+  const itemsHtml = sale.items
+    .map((item) => {
+      const qtyText = Number.isInteger(item.quantity) ? String(item.quantity) : item.quantity.toFixed(2).replace(/\.?0+$/, '');
+      const sub = item.note ? escapeHtml(item.note) : `${qtyText} x ${escapeHtml(formatMoney(item.unitPrice, currency))}`;
+      return `
+        <tr>
+          <td style="padding:6px 0;border-bottom:1px solid #eee;">
+            <strong>${escapeHtml(item.productName)}</strong><br/>
+            <span style="color:#666;font-size:12px;">${sub}</span>
+          </td>
+          <td style="padding:6px 0;border-bottom:1px solid #eee;text-align:right;font-family:monospace;font-weight:600;">
+            ${escapeHtml(formatMoney(item.lineTotal, currency))}
+          </td>
+        </tr>`;
+    })
+    .join('');
+
+  const html = `<!doctype html><html><body style="font-family:sans-serif;max-width:420px;margin:20px auto;color:#111;">
+    <div style="text-align:center;border-bottom:1px dashed #ccc;padding-bottom:12px;margin-bottom:12px;">
+      <h2 style="margin:0 0 4px;">${escapeHtml(pharmacy?.name || 'Pharmacy Receipt')}</h2>
+      ${pharmacy?.tagline ? `<p style="margin:0;color:#555;font-size:12px;">${escapeHtml(pharmacy.tagline)}</p>` : ''}
+      ${pharmacy?.address ? `<p style="margin:4px 0 0;color:#555;font-size:12px;">${escapeHtml(pharmacy.address)}</p>` : ''}
+      ${pharmacy?.phone ? `<p style="margin:2px 0 0;color:#555;font-size:12px;">Tel: ${escapeHtml(pharmacy.phone)}</p>` : ''}
+      ${pharmacy?.licenseNumber ? `<p style="margin:2px 0 0;color:#555;font-size:12px;">License: ${escapeHtml(pharmacy.licenseNumber)}</p>` : ''}
+    </div>
+    <p style="font-size:12px;margin:4px 0;"><strong>Receipt:</strong> ${escapeHtml(sale.receiptNumber)}</p>
+    <p style="font-size:12px;margin:4px 0;"><strong>Date:</strong> ${escapeHtml(formatDateTime(sale.soldAt))}</p>
+    <p style="font-size:12px;margin:4px 0;"><strong>Payment:</strong> ${escapeHtml(sale.paymentMethod)}</p>
+    <p style="font-size:12px;margin:4px 0 12px;"><strong>Customer:</strong> ${escapeHtml(sale.customerName || 'Walk-in')}</p>
+    <table style="width:100%;border-collapse:collapse;font-size:13px;">${itemsHtml}</table>
+    <div style="margin-top:12px;font-size:14px;font-weight:700;display:flex;justify-content:space-between;">
+      <span>Total Paid</span>
+      <span style="font-family:monospace;">${escapeHtml(formatMoney(sale.total, currency))}</span>
+    </div>
+    ${pharmacy?.receiptFooter ? `<p style="text-align:center;font-size:11px;color:#666;margin-top:16px;border-top:1px dashed #ccc;padding-top:10px;">${escapeHtml(pharmacy.receiptFooter)}</p>` : ''}
+  </body></html>`;
+
+  await ShelfCareFiles.printHtml({ jobName: `Receipt-${sale.receiptNumber}`, html });
+}
+
+export async function printOrShareReport(jobName: string, title: string, htmlRows: string): Promise<void> {
+  if (!Capacitor.isNativePlatform()) {
+    window.print();
+    return;
+  }
+
+  const html = `<!doctype html><html><body style="font-family:sans-serif;margin:24px;color:#111;">
+    <h2 style="margin:0 0 6px;">${escapeHtml(title)}</h2>
+    <pre style="font-family:monospace;font-size:12px;white-space:pre-wrap;line-height:1.5;">${escapeHtml(htmlRows)}</pre>
+  </body></html>`;
+
+  await ShelfCareFiles.printHtml({ jobName, html });
 }

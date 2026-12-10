@@ -1,6 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { Capacitor } from '@capacitor/core';
-import { Download, Printer, Share2 } from 'lucide-react';
+import { Download, Printer } from 'lucide-react';
 import {
   Bar,
   BarChart,
@@ -112,7 +111,8 @@ export function ReportsPage({ sales, expenses }: ReportsPageProps) {
     ].join('\n');
 
     void printOrShareReport(
-      `shelfcare-report-${period}-${period === 'yearly' ? 'all' : selectedYear}.txt`,
+      `ShelfCare-${period}-${period === 'yearly' ? 'all' : selectedYear}`,
+      `${pharmacy?.name || 'ShelfCare'} — Profit & Loss (${period.toUpperCase()})`,
       lines
     );
   };
@@ -176,8 +176,8 @@ export function ReportsPage({ sales, expenses }: ReportsPageProps) {
             onClick={handlePrintOrShare}
             className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-medium bg-white border border-[#E4E7E5] hover:bg-[#F7F8F7]"
           >
-            {Capacitor.isNativePlatform() ? <Share2 className="w-3.5 h-3.5" /> : <Printer className="w-3.5 h-3.5" />}
-            {Capacitor.isNativePlatform() ? 'Share' : 'Print'}
+            <Printer className="w-3.5 h-3.5" />
+            Print / PDF
           </button>
         </div>
       </div>

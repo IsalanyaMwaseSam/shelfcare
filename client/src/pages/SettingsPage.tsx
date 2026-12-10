@@ -210,7 +210,8 @@ export function SettingsPage() {
       `shelfcare-backup-${new Date().toISOString().slice(0, 10)}.json`,
       JSON.stringify(payload, null, 2),
       'application/json',
-      'ShelfCare Backup'
+      'ShelfCare Backup',
+      'download'
     );
   };
 

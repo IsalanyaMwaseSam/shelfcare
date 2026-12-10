@@ -63,5 +63,5 @@ export async function exportToCsv(
     return str;
   };
   const csv = [headers.map(escape).join(','), ...rows.map((r) => r.map(escape).join(','))].join('\n');
-  await downloadOrShareTextFile(filename, csv, 'text/csv;charset=utf-8;', filename);
+  await downloadOrShareTextFile(filename, csv, 'text/csv;charset=utf-8;', filename, 'download');
 }

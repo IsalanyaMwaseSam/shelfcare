@@ -3,7 +3,7 @@ import { Capacitor } from '@capacitor/core';
 import { CheckCircle2, Download, Printer, Share2 } from 'lucide-react';
 import { Modal } from './Modal';
 import type { PharmacyProfile, Sale } from '../types';
-import { downloadOrShareReceipt } from '../utils/exportHelper';
+import { downloadOrShareReceipt, printReceiptDocument } from '../utils/exportHelper';
 import { formatDateTime, formatMoney } from '../utils/format';
 
 interface ReceiptModalProps {
@@ -20,15 +20,24 @@ export function ReceiptModal({ sale, pharmacy, onClose }: ReceiptModalProps) {
   const currency = pharmacy?.currency || 'UGX';
   const isNative = Capacitor.isNativePlatform();
 
-  const handleSaveOrShare = async () => {
+  const handleAction = async (mode: 'download' | 'share') => {
     setBusy(true);
     setShareErr(null);
     try {
-      await downloadOrShareReceipt(sale, pharmacy);
+      await downloadOrShareReceipt(sale, pharmacy, mode);
     } catch (err) {
       setShareErr(err instanceof Error ? err.message : 'Could not export receipt');
     } finally {
       setBusy(false);
+    }
+  };
+
+  const handlePrint = async () => {
+    setShareErr(null);
+    try {
+      await printReceiptDocument(sale, pharmacy);
+    } catch (err) {
+      setShareErr(err instanceof Error ? err.message : 'Could not open print dialog');
     }
   };
 
@@ -132,26 +141,35 @@ export function ReceiptModal({ sale, pharmacy, onClose }: ReceiptModalProps) {
           )}
         </div>
 
-        <div className="sticky -bottom-5 -mx-5 px-5 py-3 bg-white border-t border-[#ECEFEE] flex items-center justify-end gap-2 no-print">
+        <div className="sticky -bottom-5 -mx-5 px-5 py-3 bg-white border-t border-[#ECEFEE] flex flex-wrap items-center justify-end gap-2 no-print">
           <button
             type="button"
             disabled={busy}
-            onClick={() => void handleSaveOrShare()}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs sm:text-sm font-medium border border-[#E4E7E5] rounded-lg text-[#11181C] hover:bg-[#F7F8F7] transition-colors disabled:opacity-50"
+            onClick={() => void handleAction('download')}
+            className="inline-flex items-center gap-1.5 px-3 py-2 text-xs sm:text-sm font-medium border border-[#E4E7E5] rounded-lg text-[#11181C] hover:bg-[#F7F8F7] transition-colors disabled:opacity-50"
           >
-            {isNative ? <Share2 className="w-4 h-4" /> : <Download className="w-4 h-4" />}
-            {busy ? 'Preparing...' : isNative ? 'Save / Share' : 'Download'}
+            <Download className="w-4 h-4" />
+            {busy ? 'Saving...' : 'Download'}
           </button>
-          {!isNative && (
+          {isNative && (
             <button
               type="button"
-              onClick={() => window.print()}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-sm font-medium border border-[#E4E7E5] rounded-lg text-[#11181C] hover:bg-[#F7F8F7] transition-colors"
+              disabled={busy}
+              onClick={() => void handleAction('share')}
+              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs sm:text-sm font-medium border border-[#E4E7E5] rounded-lg text-[#11181C] hover:bg-[#F7F8F7] transition-colors disabled:opacity-50"
             >
-              <Printer className="w-4 h-4" />
-              Print
+              <Share2 className="w-4 h-4" />
+              Share
             </button>
           )}
+          <button
+            type="button"
+            onClick={() => void handlePrint()}
+            className="inline-flex items-center gap-1.5 px-3 py-2 text-xs sm:text-sm font-medium border border-[#E4E7E5] rounded-lg text-[#11181C] hover:bg-[#F7F8F7] transition-colors"
+          >
+            <Printer className="w-4 h-4" />
+            Print / PDF
+          </button>
           <button
             type="button"
             onClick={onClose}
