@@ -3,6 +3,9 @@ import type { PharmacyProfile, Sale } from '../types';
 import { formatDateTime, formatMoney } from './format';
 
 interface ShelfCareFilesPlugin {
+  getAppVersion(): Promise<{ versionName: string; versionCode: number }>;
+  openExternalUrl(options: { url: string }): Promise<void>;
+  downloadAndInstallApk(options: { url: string; filename: string }): Promise<{ started?: boolean }>;
   saveOrShare(options: {
     filename: string;
     data: string;
@@ -15,6 +18,27 @@ interface ShelfCareFilesPlugin {
 }
 
 const ShelfCareFiles = registerPlugin<ShelfCareFilesPlugin>('ShelfCareFiles');
+
+export async function getNativeAndroidVersion(): Promise<{ versionName: string; versionCode: number } | null> {
+  if (!Capacitor.isNativePlatform()) return null;
+  try {
+    return await ShelfCareFiles.getAppVersion();
+  } catch {
+    return null;
+  }
+}
+
+export async function installAndroidApkFromUrl(url: string, filename: string): Promise<void> {
+  await ShelfCareFiles.downloadAndInstallApk({ url, filename });
+}
+
+export async function openUrlInSystemBrowser(url: string): Promise<void> {
+  if (Capacitor.isNativePlatform()) {
+    await ShelfCareFiles.openExternalUrl({ url });
+    return;
+  }
+  window.open(url, '_blank', 'noopener,noreferrer');
+}
 
 export async function downloadOrShareTextFile(
   filename: string,

@@ -97,7 +97,7 @@ export function SuperAdminPage() {
   const [tab, setTab] = useState<'pharmacies' | 'users' | 'sync' | 'audit' | 'releases'>('pharmacies');
   const [releases, setReleases] = useState<AppReleaseInfo[]>([]);
   const [releaseForm, setReleaseForm] = useState({
-    versionName: '1.1.0',
+    versionName: APP_VERSION_NAME,
     versionCode: String(APP_VERSION_CODE + 1),
     downloadUrl: '',
     releaseNotes: '',
@@ -283,8 +283,10 @@ export function SuperAdminPage() {
       if (!response.ok || !json.downloadUrl) {
         throw new Error(json.error || 'APK upload failed');
       }
+      const matchedVersion = /v?(\d+\.\d+\.\d+)/i.exec(file.name)?.[1];
       setReleaseForm((f) => ({
         ...f,
+        ...(matchedVersion ? { versionName: matchedVersion } : {}),
         downloadUrl: json.downloadUrl!,
         fileSizeBytes: json.fileSizeBytes || file.size,
       }));
