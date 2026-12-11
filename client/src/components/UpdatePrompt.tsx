@@ -1,13 +1,9 @@
 import React, { useEffect, useState } from 'react';
 import { Capacitor } from '@capacitor/core';
-import { Download, ExternalLink, RefreshCw, X } from 'lucide-react';
+import { Download, RefreshCw, X } from 'lucide-react';
 import { APP_VERSION_CODE, APP_VERSION_NAME } from '../config/appVersion';
 import { apiRequest, getApiUrl, hasRemoteServer } from '../sync/apiClient';
-import {
-  getNativeAndroidVersion,
-  installAndroidApkFromUrl,
-  openUrlInSystemBrowser,
-} from '../utils/exportHelper';
+import { getNativeAndroidVersion, openUrlInSystemBrowser } from '../utils/exportHelper';
 
 export interface AppReleaseInfo {
   id: string;
@@ -30,7 +26,6 @@ export function UpdatePrompt({ triggerKey, allowSkipForce = false }: UpdatePromp
   const [release, setRelease] = useState<AppReleaseInfo | null>(null);
   const [installedInfo, setInstalledInfo] = useState({ versionName: APP_VERSION_NAME, versionCode: APP_VERSION_CODE });
   const [dismissed, setDismissed] = useState(false);
-  const [downloading, setDownloading] = useState(false);
   const [downloadErr, setDownloadErr] = useState<string | null>(null);
 
   const isNativeAndroid = Capacitor.isNativePlatform() && Capacitor.getPlatform() === 'android';
@@ -43,15 +38,15 @@ export function UpdatePrompt({ triggerKey, allowSkipForce = false }: UpdatePromp
       if (!navigator.onLine || !hasRemoteServer()) return;
       try {
         const nativeVer = await getNativeAndroidVersion();
-        const currentCode = nativeVer?.versionCode ?? APP_VERSION_CODE;
-        const currentName = nativeVer?.versionName ?? APP_VERSION_NAME;
+        const currentCode = Math.max(APP_VERSION_CODE, Number(nativeVer?.versionCode) || 0);
+        const currentName = nativeVer?.versionName || APP_VERSION_NAME;
         if (active) {
           setInstalledInfo({ versionName: currentName, versionCode: currentCode });
         }
 
         const res = await apiRequest<{ release: AppReleaseInfo | null }>('/api/releases/latest?platform=android');
         if (!active || !res.release) return;
-        if (res.release.versionCode > currentCode) {
+        if (Number(res.release.versionCode) > currentCode) {
           setRelease(res.release);
           setDismissed(false);
         } else {
@@ -78,18 +73,11 @@ export function UpdatePrompt({ triggerKey, allowSkipForce = false }: UpdatePromp
   const sizeLabel = release.fileSizeBytes > 0 ? ` (${(release.fileSizeBytes / (1024 * 1024)).toFixed(1)} MB)` : '';
 
   const triggerApkDownload = async () => {
-    setDownloading(true);
     setDownloadErr(null);
     try {
-      await installAndroidApkFromUrl(resolvedUrl, `ShelfCare-v${release.versionName}.apk`);
-    } catch {
-      try {
-        await openUrlInSystemBrowser(resolvedUrl);
-      } catch (err) {
-        setDownloadErr(err instanceof Error ? err.message : 'Unable to download update.');
-      }
-    } finally {
-      setDownloading(false);
+      await openUrlInSystemBrowser(resolvedUrl);
+    } catch (err) {
+      setDownloadErr(err instanceof Error ? err.message : 'Unable to open download link.');
     }
   };
 
@@ -99,7 +87,7 @@ export function UpdatePrompt({ triggerKey, allowSkipForce = false }: UpdatePromp
         <div className="w-full max-w-md bg-white border border-[#E4E7E5] rounded-2xl p-6 shadow-2xl space-y-4">
           <div className="flex items-center gap-3">
             <div className="w-10 h-10 rounded-xl bg-brand-soft text-brand flex items-center justify-center shrink-0">
-              <RefreshCw className={`w-5 h-5 ${downloading ? 'animate-spin' : ''}`} />
+              <RefreshCw className="w-5 h-5" />
             </div>
             <div>
               <h2 className="text-base font-bold text-[#11181C]">Update Required — v{release.versionName}</h2>
@@ -121,25 +109,14 @@ export function UpdatePrompt({ triggerKey, allowSkipForce = false }: UpdatePromp
             </div>
           )}
 
-          <div className="space-y-2">
-            <button
-              type="button"
-              disabled={downloading}
-              onClick={() => void triggerApkDownload()}
-              className="w-full inline-flex items-center justify-center gap-2 py-2.5 px-4 rounded-xl text-sm font-semibold text-white bg-brand transition-colors disabled:opacity-60"
-            >
-              <Download className="w-4 h-4" />
-              {downloading ? 'Downloading APK...' : `Download & Install${sizeLabel}`}
-            </button>
-            <button
-              type="button"
-              onClick={() => void openUrlInSystemBrowser(resolvedUrl)}
-              className="w-full inline-flex items-center justify-center gap-1.5 py-2 px-4 rounded-xl text-xs font-medium text-[#5B6561] hover:text-[#11181C] hover:bg-[#F7F8F7] transition-colors"
-            >
-              <ExternalLink className="w-3.5 h-3.5" />
-              Open download in browser instead
-            </button>
-          </div>
+          <button
+            type="button"
+            onClick={() => void triggerApkDownload()}
+            className="w-full inline-flex items-center justify-center gap-2 py-2.5 px-4 rounded-xl text-sm font-semibold text-white bg-brand transition-colors"
+          >
+            <Download className="w-4 h-4" />
+            Download Update{sizeLabel}
+          </button>
         </div>
       </div>
     );
@@ -148,7 +125,7 @@ export function UpdatePrompt({ triggerKey, allowSkipForce = false }: UpdatePromp
   return (
     <div className="bg-[#0F3D35] text-white px-4 py-2.5 flex items-center justify-between gap-3 text-xs no-print">
       <div className="flex items-center gap-2 min-w-0">
-        <RefreshCw className={`w-3.5 h-3.5 text-emerald-300 shrink-0 ${downloading ? 'animate-spin' : ''}`} />
+        <RefreshCw className="w-3.5 h-3.5 text-emerald-300 shrink-0" />
         <p className="truncate">
           <strong className="font-semibold">ShelfCare v{release.versionName}</strong> is available
           {release.releaseNotes ? ` — ${release.releaseNotes}` : '.'}
@@ -157,12 +134,11 @@ export function UpdatePrompt({ triggerKey, allowSkipForce = false }: UpdatePromp
       <div className="flex items-center gap-2 shrink-0">
         <button
           type="button"
-          disabled={downloading}
           onClick={() => void triggerApkDownload()}
-          className="inline-flex items-center gap-1 px-3 py-1 rounded-lg bg-white text-[#0F3D35] font-semibold hover:bg-emerald-50 disabled:opacity-60"
+          className="inline-flex items-center gap-1 px-3 py-1 rounded-lg bg-white text-[#0F3D35] font-semibold hover:bg-emerald-50"
         >
           <Download className="w-3.5 h-3.5" />
-          {downloading ? 'Downloading...' : `Update${sizeLabel}`}
+          Update{sizeLabel}
         </button>
         <button
           type="button"

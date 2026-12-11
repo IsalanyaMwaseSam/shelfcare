@@ -5,7 +5,6 @@ import { formatDateTime, formatMoney } from './format';
 interface ShelfCareFilesPlugin {
   getAppVersion(): Promise<{ versionName: string; versionCode: number }>;
   openExternalUrl(options: { url: string }): Promise<void>;
-  downloadAndInstallApk(options: { url: string; filename: string }): Promise<{ started?: boolean }>;
   saveOrShare(options: {
     filename: string;
     data: string;
@@ -26,10 +25,6 @@ export async function getNativeAndroidVersion(): Promise<{ versionName: string; 
   } catch {
     return null;
   }
-}
-
-export async function installAndroidApkFromUrl(url: string, filename: string): Promise<void> {
-  await ShelfCareFiles.downloadAndInstallApk({ url, filename });
 }
 
 export async function openUrlInSystemBrowser(url: string): Promise<void> {

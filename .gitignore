@@ -7,6 +7,9 @@ server/data/
 *.db-shm
 *.r2snap
 *.apk
+*.jks
+*.keystore
+keystore.properties
 .env
 render.env
 server/.env
