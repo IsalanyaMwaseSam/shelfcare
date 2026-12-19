@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Camera,
   CheckCircle2,
   Coins,
   Download,
@@ -19,6 +20,7 @@ import { BarcodeScannerModal } from '../components/BarcodeScannerModal';
 import { DataTable, type Column } from '../components/DataTable';
 import { Modal } from '../components/Modal';
 import { ReceiptModal } from '../components/ReceiptModal';
+import { RecordScannerModal } from '../components/RecordScannerModal';
 import type { Product, Sale, SaleItem, StockMovement } from '../types';
 import { exportToCsv, formatDateTime, formatMoney, generateReceiptNumber } from '../utils/format';
 
@@ -59,6 +61,7 @@ export function SalesPage({ products, sales }: SalesPageProps) {
   const [discount, setDiscount] = useState('0');
   const [amountReceived, setAmountReceived] = useState('');
   const [scannerOpen, setScannerOpen] = useState(false);
+  const [importSalesOpen, setImportSalesOpen] = useState(false);
   const [scanNotice, setScanNotice] = useState<string | null>(null);
   const [receiptSale, setReceiptSale] = useState<Sale | null>(null);
   const [completing, setCompleting] = useState(false);
@@ -862,14 +865,24 @@ export function SalesPage({ products, sales }: SalesPageProps) {
           emptyDescription="Completed counter sales will appear in this ledger."
           onRowClick={(s) => setReceiptSale(s)}
           toolbarRight={
-            <button
-              type="button"
-              onClick={handleExportSales}
-              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-medium border border-[#E4E7E5] bg-white hover:bg-[#F7F8F7]"
-            >
-              <Download className="w-3.5 h-3.5" />
-              Export Excel / CSV
-            </button>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setImportSalesOpen(true)}
+                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-semibold bg-brand-soft text-brand border border-brand/25 hover:opacity-90"
+              >
+                <Camera className="w-3.5 h-3.5" />
+                Scan Written Sales
+              </button>
+              <button
+                type="button"
+                onClick={handleExportSales}
+                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-medium border border-[#E4E7E5] bg-white hover:bg-[#F7F8F7]"
+              >
+                <Download className="w-3.5 h-3.5" />
+                Export Excel / CSV
+              </button>
+            </div>
           }
         />
       )}
@@ -1096,6 +1109,14 @@ export function SalesPage({ products, sales }: SalesPageProps) {
       />
 
       <ReceiptModal sale={receiptSale} pharmacy={pharmacy} onClose={() => setReceiptSale(null)} />
+
+      <RecordScannerModal
+        open={importSalesOpen}
+        mode="sales"
+        products={activeProducts}
+        onClose={() => setImportSalesOpen(false)}
+        onImported={(count) => setScanNotice(`Imported ${count} historical sale${count === 1 ? '' : 's'} into Sales History.`)}
+      />
     </div>
   );
 }

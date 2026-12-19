@@ -1,10 +1,11 @@
 import React, { useMemo, useState } from 'react';
-import { Download, Plus, Receipt, Trash2 } from 'lucide-react';
+import { Camera, Download, Plus, Receipt, Trash2 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { saveExpenseOffline } from '../db/localDb';
 import { syncEngine } from '../sync/syncEngine';
 import { DataTable, type Column } from '../components/DataTable';
 import { Modal } from '../components/Modal';
+import { RecordScannerModal } from '../components/RecordScannerModal';
 import { EXPENSE_CATEGORIES, type Expense } from '../types';
 import { exportToCsv, formatMoney, formatShortDate } from '../utils/format';
 
@@ -18,6 +19,8 @@ export function ExpensesPage({ expenses }: ExpensesPageProps) {
   const paymentMethods = pharmacy?.paymentMethods?.length ? pharmacy.paymentMethods : ['Cash', 'MTN MoMo', 'Airtel Money', 'Card'];
 
   const [modalOpen, setModalOpen] = useState(false);
+  const [importOpen, setImportOpen] = useState(false);
+  const [importNotice, setImportNotice] = useState<string | null>(null);
   const [categoryFilter, setCategoryFilter] = useState('All');
 
   const [title, setTitle] = useState('');
@@ -186,7 +189,15 @@ export function ExpensesPage({ expenses }: ExpensesPageProps) {
           <h2 className="text-xl font-bold text-[#11181C] tracking-tight">Expenses</h2>
           <p className="text-sm text-[#5B6561]">Keep track of rent, utilities, staff wages, restocking, and day-to-day shop costs.</p>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setImportOpen(true)}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-semibold bg-brand-soft text-brand border border-brand/25 hover:opacity-90"
+          >
+            <Camera className="w-3.5 h-3.5" />
+            Scan Written Records
+          </button>
           <button
             type="button"
             onClick={handleExport}
@@ -205,6 +216,12 @@ export function ExpensesPage({ expenses }: ExpensesPageProps) {
           </button>
         </div>
       </div>
+
+      {importNotice && (
+        <div className="px-4 py-2.5 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-medium">
+          {importNotice}
+        </div>
+      )}
 
       {/* Expense KPI Cards */}
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
@@ -392,6 +409,16 @@ export function ExpensesPage({ expenses }: ExpensesPageProps) {
           </div>
         </form>
       </Modal>
+
+      <RecordScannerModal
+        open={importOpen}
+        mode="expenses"
+        onClose={() => setImportOpen(false)}
+        onImported={(count) => {
+          setImportNotice(`Imported ${count} expense${count === 1 ? '' : 's'} into your ledger.`);
+          window.setTimeout(() => setImportNotice(null), 4000);
+        }}
+      />
     </div>
   );
 }

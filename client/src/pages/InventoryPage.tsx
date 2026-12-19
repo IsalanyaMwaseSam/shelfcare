@@ -1,6 +1,7 @@
-import React, { useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowUpDown,
+  Camera,
   Check,
   Download,
   Edit3,
@@ -17,7 +18,9 @@ import { syncEngine } from '../sync/syncEngine';
 import { BarcodeScannerModal } from '../components/BarcodeScannerModal';
 import { DataTable, type Column } from '../components/DataTable';
 import { Modal } from '../components/Modal';
+import { RecordScannerModal } from '../components/RecordScannerModal';
 import { PRODUCT_CATEGORIES, type Expense, type Product, type StockMovement } from '../types';
+import { lookupBarcodeDetails } from '../utils/barcodeLookup';
 import { daysUntilExpiry, exportToCsv, formatDateTime, formatMoney } from '../utils/format';
 
 interface InventoryPageProps {
@@ -52,6 +55,12 @@ export function InventoryPage({ products, movements }: InventoryPageProps) {
   const [editing, setEditing] = useState<Product | null>(null);
   const [form, setForm] = useState(emptyProductForm);
   const [scannerOpen, setScannerOpen] = useState(false);
+  const [scannerMode, setScannerMode] = useState<'field' | 'quick'>('quick');
+  const [recordImportOpen, setRecordImportOpen] = useState(false);
+  const [lookupHint, setLookupHint] = useState<string | null>(null);
+  const scanNextRef = useRef(false);
+  const wedgeBufferRef = useRef('');
+  const wedgeTimerRef = useRef<number | null>(null);
 
   // Starter Catalog import modal
   const [starterOpen, setStarterOpen] = useState(false);
@@ -101,12 +110,14 @@ export function InventoryPage({ products, movements }: InventoryPageProps) {
 
   const openAdd = () => {
     setEditing(null);
+    setLookupHint(null);
     setForm(emptyProductForm);
     setModalOpen(true);
   };
 
   const openEdit = (p: Product) => {
     setEditing(p);
+    setLookupHint(null);
     setForm({
       name: p.name,
       genericName: p.genericName,
@@ -125,7 +136,7 @@ export function InventoryPage({ products, movements }: InventoryPageProps) {
     setModalOpen(true);
   };
 
-  const handleSaveProduct = async (e: React.FormEvent) => {
+  const saveProductAndMaybeScanNext = async (e: React.FormEvent, scanNext = false) => {
     e.preventDefault();
     if (!pharmacy) return;
     const now = new Date().toISOString();
@@ -154,16 +165,96 @@ export function InventoryPage({ products, movements }: InventoryPageProps) {
     await saveProductOffline(record);
     void syncEngine.syncNow();
     setModalOpen(false);
+    setStarterNotice(`Saved ${record.name} (${record.quantity} in stock).`);
+    window.setTimeout(() => setStarterNotice(null), 3500);
+    if (scanNext) {
+      setScannerMode('quick');
+      setScannerOpen(true);
+    }
   };
 
-  const openAdjust = (p: Product) => {
+  const openAdjust = useCallback((p: Product) => {
     setAdjustTarget(p);
     setAdjustType('restock');
     setAdjustQty('');
     setAdjustCost(String(p.costPrice));
     setAdjustReason('');
     setRecordAsExpense(true);
-  };
+  }, []);
+
+  const handleQuickBarcodeDetected = useCallback(
+    async (rawCode: string) => {
+      const code = rawCode.trim();
+      if (!code) return;
+
+      if (scannerMode === 'field') {
+        setForm((f) => ({ ...f, barcode: code }));
+        return;
+      }
+
+      const clean = code.toLowerCase();
+      const existing = activeProducts.find(
+        (p) => p.barcode.toLowerCase() === clean || p.sku.toLowerCase() === clean
+      );
+      if (existing) {
+        openAdjust(existing);
+        return;
+      }
+
+      // New barcode: open Add Product pre-filled from local catalog or online barcode lookup
+      setEditing(null);
+      setForm({ ...emptyProductForm, barcode: code });
+      setLookupHint('Checking barcode database...');
+      setModalOpen(true);
+
+      const lookup = await lookupBarcodeDetails(code);
+      if (lookup.found) {
+        setForm((prev) => ({
+          ...prev,
+          barcode: code,
+          name: prev.name || lookup.name || '',
+          genericName: prev.genericName || lookup.genericName || '',
+          category: lookup.category || prev.category,
+          unit: lookup.unit || prev.unit,
+          costPrice: prev.costPrice || (lookup.costPrice ? String(lookup.costPrice) : ''),
+          sellingPrice: prev.sellingPrice || (lookup.sellingPrice ? String(lookup.sellingPrice) : ''),
+          supplier: prev.supplier || lookup.supplier || '',
+        }));
+        setLookupHint(
+          lookup.source === 'starter'
+            ? 'Matched from Ugandan starter catalog — enter quantity & confirm prices.'
+            : 'Matched product online — enter your cost, selling price & quantity.'
+        );
+      } else {
+        setLookupHint(`Barcode ${code} captured — enter item name, prices & quantity once.`);
+      }
+    },
+    [scannerMode, activeProducts, openAdjust]
+  );
+
+  // Support USB / Bluetooth handheld barcode scanner directly on Stock page
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const tag = (e.target as HTMLElement)?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || modalOpen || adjustTarget || scannerOpen) return;
+      if (e.key === 'Enter' && wedgeBufferRef.current.length >= 4) {
+        const scanned = wedgeBufferRef.current;
+        wedgeBufferRef.current = '';
+        setScannerMode('quick');
+        void handleQuickBarcodeDetected(scanned);
+        return;
+      }
+      if (e.key.length === 1) {
+        wedgeBufferRef.current += e.key;
+        if (wedgeTimerRef.current) window.clearTimeout(wedgeTimerRef.current);
+        wedgeTimerRef.current = window.setTimeout(() => {
+          wedgeBufferRef.current = '';
+        }, 120);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [modalOpen, adjustTarget, scannerOpen, handleQuickBarcodeDetected]);
 
   const handleAdjustSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -221,7 +312,14 @@ export function InventoryPage({ products, movements }: InventoryPageProps) {
 
     await adjustStockOffline(updatedProduct, movement, expense);
     void syncEngine.syncNow();
+    setStarterNotice(`Updated ${adjustTarget.name}: ${prevQty} -> ${newQty} ${adjustTarget.unit}`);
+    window.setTimeout(() => setStarterNotice(null), 3500);
     setAdjustTarget(null);
+    if (scanNextRef.current) {
+      scanNextRef.current = false;
+      setScannerMode('quick');
+      setScannerOpen(true);
+    }
   };
 
   const handleImportStarterCatalog = async () => {
@@ -437,8 +535,27 @@ export function InventoryPage({ products, movements }: InventoryPageProps) {
         <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
+            onClick={() => {
+              setScannerMode('quick');
+              setScannerOpen(true);
+            }}
+            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-sm font-semibold text-white bg-brand transition-colors"
+          >
+            <ScanBarcode className="w-4 h-4" />
+            Scan to Restock / Add
+          </button>
+          <button
+            type="button"
+            onClick={() => setRecordImportOpen(true)}
+            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-medium bg-white border border-[#E4E7E5] hover:bg-[#F7F8F7]"
+          >
+            <Camera className="w-3.5 h-3.5 text-brand" />
+            Scan Invoice / List
+          </button>
+          <button
+            type="button"
             onClick={() => setStarterOpen(true)}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-semibold bg-brand-soft text-brand border border-brand/25 hover:opacity-90"
+            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-semibold bg-brand-soft text-brand border border-brand/25 hover:opacity-90"
           >
             <Layers className="w-3.5 h-3.5" />
             Pre-fill Starter Items
@@ -446,7 +563,7 @@ export function InventoryPage({ products, movements }: InventoryPageProps) {
           <button
             type="button"
             onClick={handleExportStock}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-medium bg-white border border-[#E4E7E5] hover:bg-[#F7F8F7]"
+            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-medium bg-white border border-[#E4E7E5] hover:bg-[#F7F8F7]"
           >
             <Download className="w-3.5 h-3.5" />
             Export CSV
@@ -454,9 +571,9 @@ export function InventoryPage({ products, movements }: InventoryPageProps) {
           <button
             type="button"
             onClick={openAdd}
-            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-sm font-semibold text-white bg-brand transition-colors"
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-semibold bg-white border border-[#E4E7E5] text-[#11181C] hover:bg-[#F7F8F7]"
           >
-            <Plus className="w-4 h-4" />
+            <Plus className="w-3.5 h-3.5" />
             Add Item
           </button>
         </div>
@@ -536,7 +653,12 @@ export function InventoryPage({ products, movements }: InventoryPageProps) {
         subtitle="Add medicines, syrups, creams, perfumes, cosmetics, or general retail items."
         maxWidth="lg"
       >
-        <form onSubmit={handleSaveProduct} className="space-y-4">
+        <form onSubmit={(e) => void saveProductAndMaybeScanNext(e, false)} className="space-y-4">
+          {lookupHint && (
+            <div className="px-3.5 py-2 rounded-lg bg-brand-soft text-brand text-xs font-medium">
+              {lookupHint}
+            </div>
+          )}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
             <div>
               <label className="block text-xs font-medium text-[#3B4440] mb-1">Item / Product Name *</label>
@@ -574,7 +696,10 @@ export function InventoryPage({ products, movements }: InventoryPageProps) {
                 />
                 <button
                   type="button"
-                  onClick={() => setScannerOpen(true)}
+                  onClick={() => {
+                    setScannerMode('field');
+                    setScannerOpen(true);
+                  }}
                   className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-medium bg-brand-soft text-brand border border-brand/25"
                 >
                   <ScanBarcode className="w-4 h-4" />
@@ -702,7 +827,7 @@ export function InventoryPage({ products, movements }: InventoryPageProps) {
             </div>
           </div>
 
-          <div className="flex justify-end gap-2 pt-3 border-t border-[#ECEFEE]">
+          <div className="flex flex-wrap justify-end gap-2 pt-3 border-t border-[#ECEFEE]">
             <button
               type="button"
               onClick={() => setModalOpen(false)}
@@ -710,6 +835,21 @@ export function InventoryPage({ products, movements }: InventoryPageProps) {
             >
               Cancel
             </button>
+            {!editing && (
+              <button
+                type="button"
+                onClick={(e) => {
+                  const formEl = e.currentTarget.form;
+                  if (formEl && formEl.reportValidity()) {
+                    void saveProductAndMaybeScanNext(e as unknown as React.FormEvent, true);
+                  }
+                }}
+                className="inline-flex items-center gap-1.5 px-4 py-2 text-sm font-semibold border border-brand text-brand rounded-lg hover:bg-brand-soft transition-colors"
+              >
+                <ScanBarcode className="w-4 h-4" />
+                Save &amp; Scan Next
+              </button>
+            )}
             <button
               type="submit"
               className="px-5 py-2 text-sm font-semibold text-white bg-brand rounded-lg transition-colors"
@@ -760,11 +900,24 @@ export function InventoryPage({ products, movements }: InventoryPageProps) {
                 required
                 min="0.01"
                 step="any"
+                autoFocus
                 value={adjustQty}
                 onChange={(e) => setAdjustQty(e.target.value)}
                 placeholder="e.g. 50"
                 className="w-full px-3 py-2 text-sm font-mono-num bg-[#F7F8F7] border border-[#E4E7E5] rounded-lg focus:outline-none focus:bg-white focus:border-brand"
               />
+              <div className="flex flex-wrap gap-1 mt-1.5">
+                {[10, 20, 50, 100].map((preset) => (
+                  <button
+                    key={preset}
+                    type="button"
+                    onClick={() => setAdjustQty(String(preset))}
+                    className="px-2 py-0.5 rounded text-[11px] font-mono-num font-medium bg-[#F1F3F2] hover:bg-[#E4E7E5] text-[#11181C]"
+                  >
+                    +{preset}
+                  </button>
+                ))}
+              </div>
             </div>
             <div>
               <label className="block text-xs font-medium text-[#3B4440] mb-1">Unit Cost ({currency})</label>
@@ -804,7 +957,7 @@ export function InventoryPage({ products, movements }: InventoryPageProps) {
             </label>
           )}
 
-          <div className="flex justify-end gap-2 pt-2">
+          <div className="flex flex-wrap justify-end gap-2 pt-2">
             <button
               type="button"
               onClick={() => setAdjustTarget(null)}
@@ -814,6 +967,19 @@ export function InventoryPage({ products, movements }: InventoryPageProps) {
             </button>
             <button
               type="submit"
+              onClick={() => {
+                scanNextRef.current = true;
+              }}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-sm font-semibold border border-brand text-brand rounded-lg hover:bg-brand-soft"
+            >
+              <ScanBarcode className="w-4 h-4" />
+              Save &amp; Scan Next
+            </button>
+            <button
+              type="submit"
+              onClick={() => {
+                scanNextRef.current = false;
+              }}
               className="inline-flex items-center gap-1.5 px-4 py-2 text-sm font-semibold text-white bg-brand rounded-lg"
             >
               <ArrowUpDown className="w-4 h-4" />
@@ -882,8 +1048,19 @@ export function InventoryPage({ products, movements }: InventoryPageProps) {
       <BarcodeScannerModal
         open={scannerOpen}
         onClose={() => setScannerOpen(false)}
-        onDetected={(code) => setForm((f) => ({ ...f, barcode: code }))}
-        title="Scan Product Barcode"
+        onDetected={(code) => void handleQuickBarcodeDetected(code)}
+        title={scannerMode === 'quick' ? 'Scan Item to Restock or Add' : 'Scan Product Barcode'}
+      />
+
+      <RecordScannerModal
+        open={recordImportOpen}
+        mode="products"
+        products={activeProducts}
+        onClose={() => setRecordImportOpen(false)}
+        onImported={(count) => {
+          setStarterNotice(`Imported ${count} item${count === 1 ? '' : 's'} into Stock & Products.`);
+          window.setTimeout(() => setStarterNotice(null), 4000);
+        }}
       />
     </div>
   );
