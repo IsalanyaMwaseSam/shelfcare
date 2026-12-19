@@ -16,6 +16,7 @@ import { useAuth } from '../context/AuthContext';
 import { localDb, savePharmacyBrandingOffline } from '../db/localDb';
 import { apiRequest, getConfiguredApiBase, setConfiguredApiBase } from '../sync/apiClient';
 import { syncEngine } from '../sync/syncEngine';
+import { Modal } from '../components/Modal';
 import { APP_VERSION_NAME } from '../config/appVersion';
 import { BRAND_ACCENTS, CURRENCIES, type PharmacyProfile } from '../types';
 import { downloadOrShareTextFile } from '../utils/exportHelper';
@@ -59,10 +60,14 @@ export function SettingsPage() {
   const [staff, setStaff] = useState<StaffRow[]>([]);
   const [staffError, setStaffError] = useState<string | null>(null);
   const [newStaff, setNewStaff] = useState({ fullName: '', email: '', phone: '', password: '', role: 'staff' as 'staff' | 'owner' });
+  const [resetStaffTarget, setResetStaffTarget] = useState<StaffRow | null>(null);
+  const [staffNewPw, setStaffNewPw] = useState('');
 
-  // Password change state
+  // Password & Recovery PIN state
   const [pwForm, setPwForm] = useState({ currentPassword: '', newPassword: '' });
   const [pwStatus, setPwStatus] = useState<{ ok?: string; err?: string }>({});
+  const [pinValue, setPinValue] = useState('');
+  const [pinStatus, setPinStatus] = useState<{ ok?: string; err?: string }>({});
 
   useEffect(() => {
     if (!pharmacy) return;
@@ -227,6 +232,37 @@ export function SettingsPage() {
       setPwStatus({ ok: 'Password updated successfully.' });
     } catch (err) {
       setPwStatus({ err: err instanceof Error ? err.message : 'Could not update password' });
+    }
+  };
+
+  const handleSavePin = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setPinStatus({});
+    try {
+      await apiRequest('/api/auth/set-pin', {
+        method: 'POST',
+        body: JSON.stringify({ pin: pinValue.trim() }),
+      });
+      setPinValue('');
+      setPinStatus({ ok: 'Recovery PIN saved. You can use it anytime on "Forgot password?".' });
+    } catch (err) {
+      setPinStatus({ err: err instanceof Error ? err.message : 'Could not save Recovery PIN' });
+    }
+  };
+
+  const handleResetStaffPassword = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!resetStaffTarget) return;
+    setStaffError(null);
+    try {
+      await apiRequest(`/api/pharmacy/staff/${resetStaffTarget.id}/reset-password`, {
+        method: 'POST',
+        body: JSON.stringify({ newPassword: staffNewPw }),
+      });
+      setResetStaffTarget(null);
+      setStaffNewPw('');
+    } catch (err) {
+      setStaffError(err instanceof Error ? err.message : 'Could not reset staff password');
     }
   };
 
@@ -490,17 +526,29 @@ export function SettingsPage() {
                     </p>
                   </div>
                   {m.id !== user?.id && (
-                    <button
-                      type="button"
-                      onClick={() => void handleToggleStaff(m)}
-                      className={`px-3 py-1 rounded-lg text-xs font-medium border ${
-                        m.isActive
-                          ? 'border-rose-200 text-rose-700 hover:bg-rose-50'
-                          : 'border-emerald-200 text-emerald-700 hover:bg-emerald-50'
-                      }`}
-                    >
-                      {m.isActive ? 'Deactivate' : 'Activate'}
-                    </button>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setResetStaffTarget(m);
+                          setStaffNewPw('');
+                        }}
+                        className="px-2.5 py-1 rounded-lg text-xs font-medium border border-[#E4E7E5] text-[#3B4440] hover:bg-[#F7F8F7]"
+                      >
+                        Reset PW
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void handleToggleStaff(m)}
+                        className={`px-3 py-1 rounded-lg text-xs font-medium border ${
+                          m.isActive
+                            ? 'border-rose-200 text-rose-700 hover:bg-rose-50'
+                            : 'border-emerald-200 text-emerald-700 hover:bg-emerald-50'
+                        }`}
+                      >
+                        {m.isActive ? 'Deactivate' : 'Activate'}
+                      </button>
+                    </div>
                   )}
                 </div>
               ))}
@@ -679,50 +727,128 @@ export function SettingsPage() {
       )}
 
       {section === 'security' && (
-        <form onSubmit={handleChangePassword} className="bg-white border border-[#E4E7E5] rounded-2xl p-6 max-w-md space-y-4">
-          <div>
-            <h3 className="text-sm font-semibold text-[#11181C]">Update Account Password</h3>
-            <p className="text-xs text-[#5B6561] mt-0.5">Use a strong password of at least 8 characters.</p>
-          </div>
-          {pwStatus.ok && (
-            <div className="px-3.5 py-2 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs">
-              {pwStatus.ok}
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-5 max-w-3xl">
+          <form onSubmit={handleChangePassword} className="bg-white border border-[#E4E7E5] rounded-2xl p-6 space-y-4">
+            <div>
+              <h3 className="text-sm font-semibold text-[#11181C]">Update Account Password</h3>
+              <p className="text-xs text-[#5B6561] mt-0.5">Use a strong password of at least 8 characters.</p>
             </div>
-          )}
-          {pwStatus.err && (
-            <div className="px-3.5 py-2 rounded-lg bg-rose-50 border border-rose-200 text-rose-700 text-xs">
-              {pwStatus.err}
+            {pwStatus.ok && (
+              <div className="px-3.5 py-2 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs">
+                {pwStatus.ok}
+              </div>
+            )}
+            {pwStatus.err && (
+              <div className="px-3.5 py-2 rounded-lg bg-rose-50 border border-rose-200 text-rose-700 text-xs">
+                {pwStatus.err}
+              </div>
+            )}
+            <div>
+              <label className="block text-xs font-medium text-[#3B4440] mb-1">Current Password</label>
+              <input
+                type="password"
+                required
+                value={pwForm.currentPassword}
+                onChange={(e) => setPwForm({ ...pwForm, currentPassword: e.target.value })}
+                className="w-full px-3.5 py-2 text-sm bg-[#F7F8F7] border border-[#E4E7E5] rounded-lg focus:outline-none focus:bg-white focus:border-brand"
+              />
             </div>
-          )}
+            <div>
+              <label className="block text-xs font-medium text-[#3B4440] mb-1">New Password</label>
+              <input
+                type="password"
+                required
+                minLength={8}
+                value={pwForm.newPassword}
+                onChange={(e) => setPwForm({ ...pwForm, newPassword: e.target.value })}
+                className="w-full px-3.5 py-2 text-sm bg-[#F7F8F7] border border-[#E4E7E5] rounded-lg focus:outline-none focus:bg-white focus:border-brand"
+              />
+            </div>
+            <button
+              type="submit"
+              className="px-5 py-2.5 rounded-lg text-sm font-semibold text-white bg-brand"
+            >
+              Update Password
+            </button>
+          </form>
+
+          <form onSubmit={handleSavePin} className="bg-white border border-[#E4E7E5] rounded-2xl p-6 space-y-4 self-start">
+            <div>
+              <h3 className="text-sm font-semibold text-[#11181C]">Recovery PIN (4–6 Digits)</h3>
+              <p className="text-xs text-[#5B6561] mt-0.5">
+                {user?.hasPin
+                  ? 'A Recovery PIN is active on this account. Enter a new PIN below to update it.'
+                  : 'Set a quick 4–6 digit PIN so you can reset your password anytime from the Sign In screen.'}
+              </p>
+            </div>
+            {pinStatus.ok && (
+              <div className="px-3.5 py-2 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs">
+                {pinStatus.ok}
+              </div>
+            )}
+            {pinStatus.err && (
+              <div className="px-3.5 py-2 rounded-lg bg-rose-50 border border-rose-200 text-rose-700 text-xs">
+                {pinStatus.err}
+              </div>
+            )}
+            <div>
+              <label className="block text-xs font-medium text-[#3B4440] mb-1">New 4–6 Digit PIN</label>
+              <input
+                type="password"
+                inputMode="numeric"
+                required
+                pattern="\d{4,6}"
+                maxLength={6}
+                value={pinValue}
+                onChange={(e) => setPinValue(e.target.value)}
+                placeholder="e.g. 2580"
+                className="w-full px-3.5 py-2 text-sm font-mono-num bg-[#F7F8F7] border border-[#E4E7E5] rounded-lg focus:outline-none focus:bg-white focus:border-brand"
+              />
+            </div>
+            <button
+              type="submit"
+              className="px-5 py-2.5 rounded-lg text-sm font-semibold text-white bg-brand"
+            >
+              {user?.hasPin ? 'Update Recovery PIN' : 'Save Recovery PIN'}
+            </button>
+          </form>
+        </div>
+      )}
+
+      <Modal
+        open={Boolean(resetStaffTarget)}
+        onClose={() => setResetStaffTarget(null)}
+        title={`Reset Password — ${resetStaffTarget?.fullName || ''}`}
+        subtitle={resetStaffTarget?.email}
+        maxWidth="sm"
+      >
+        <form onSubmit={handleResetStaffPassword} className="space-y-4">
           <div>
-            <label className="block text-xs font-medium text-[#3B4440] mb-1">Current Password</label>
-            <input
-              type="password"
-              required
-              value={pwForm.currentPassword}
-              onChange={(e) => setPwForm({ ...pwForm, currentPassword: e.target.value })}
-              className="w-full px-3.5 py-2 text-sm bg-[#F7F8F7] border border-[#E4E7E5] rounded-lg focus:outline-none focus:bg-white focus:border-brand"
-            />
-          </div>
-          <div>
-            <label className="block text-xs font-medium text-[#3B4440] mb-1">New Password</label>
+            <label className="block text-xs font-medium text-[#3B4440] mb-1">New Password (min 8 chars) *</label>
             <input
               type="password"
               required
               minLength={8}
-              value={pwForm.newPassword}
-              onChange={(e) => setPwForm({ ...pwForm, newPassword: e.target.value })}
+              autoFocus
+              value={staffNewPw}
+              onChange={(e) => setStaffNewPw(e.target.value)}
               className="w-full px-3.5 py-2 text-sm bg-[#F7F8F7] border border-[#E4E7E5] rounded-lg focus:outline-none focus:bg-white focus:border-brand"
             />
           </div>
-          <button
-            type="submit"
-            className="px-5 py-2.5 rounded-lg text-sm font-semibold text-white bg-brand"
-          >
-            Update Password
-          </button>
+          <div className="flex justify-end gap-2">
+            <button
+              type="button"
+              onClick={() => setResetStaffTarget(null)}
+              className="px-4 py-2 text-sm font-medium border border-[#E4E7E5] rounded-lg text-[#4B5551]"
+            >
+              Cancel
+            </button>
+            <button type="submit" className="px-4 py-2 text-sm font-semibold text-white bg-brand rounded-lg">
+              Reset Password
+            </button>
+          </div>
         </form>
-      )}
+      </Modal>
     </div>
   );
 }

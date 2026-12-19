@@ -46,6 +46,7 @@ interface RegisterInput {
   paymentMethods: string[];
   address: string;
   licenseNumber: string;
+  pin?: string;
   prefillStarterCatalog?: boolean;
 }
 
@@ -317,7 +318,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           email: input.email.toLowerCase(),
           phone: input.phone,
           role: 'owner',
-          hasPin: false,
+          hasPin: Boolean(input.pin),
         };
 
         setStoredToken(`offline_${userId}`);

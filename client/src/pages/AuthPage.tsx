@@ -11,6 +11,7 @@ import {
   WifiOff,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
+import { apiRequest } from '../sync/apiClient';
 import { APP_VERSION_CODE, APP_VERSION_NAME } from '../config/appVersion';
 import { BRAND_ACCENTS, CURRENCIES } from '../types';
 
@@ -18,7 +19,7 @@ const DEFAULT_PAYMENTS = ['Cash', 'MTN MoMo', 'Airtel Money', 'Card', 'Insurance
 
 export function AuthPage() {
   const { login, register } = useAuth();
-  const [mode, setMode] = useState<'login' | 'register'>('login');
+  const [mode, setMode] = useState<'login' | 'register' | 'reset'>('login');
   const [step, setStep] = useState<1 | 2>(1);
 
   // Login state
@@ -26,9 +27,15 @@ export function AuthPage() {
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
 
+  // Password reset state
+  const [resetPin, setResetPin] = useState('');
+  const [resetNewPw, setResetNewPw] = useState('');
+  const [resetSuccess, setResetSuccess] = useState<string | null>(null);
+
   // Registration state
   const [fullName, setFullName] = useState('');
   const [phone, setPhone] = useState('');
+  const [regPin, setRegPin] = useState('');
   const [pharmacyName, setPharmacyName] = useState('');
   const [currency, setCurrency] = useState('UGX');
   const [address, setAddress] = useState('');
@@ -79,6 +86,9 @@ export function AuthPage() {
       if (fullName.trim().length < 2) return setError('Please enter your full name.');
       if (!email.includes('@')) return setError('Please enter a valid email address.');
       if (password.length < 8) return setError('Password must be at least 8 characters.');
+      if (regPin.trim() && !/^\d{4,6}$/.test(regPin.trim())) {
+        return setError('Recovery PIN must be 4 to 6 digits (or leave it blank).');
+      }
       setStep(2);
       return;
     }
@@ -95,6 +105,7 @@ export function AuthPage() {
         email: email.trim(),
         phone: phone.trim(),
         password,
+        pin: regPin.trim() || undefined,
         pharmacyName: pharmacyName.trim(),
         currency,
         accentColor,
@@ -105,6 +116,32 @@ export function AuthPage() {
       });
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not create account');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleResetPassword = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError(null);
+    setResetSuccess(null);
+    setSubmitting(true);
+    try {
+      await apiRequest('/api/auth/reset-password-with-pin', {
+        method: 'POST',
+        body: JSON.stringify({
+          email: email.trim(),
+          pin: resetPin.trim(),
+          newPassword: resetNewPw,
+        }),
+      });
+      setResetSuccess('Password reset! Sign in with your new password.');
+      setPassword('');
+      setResetPin('');
+      setResetNewPw('');
+      setMode('login');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to reset password');
     } finally {
       setSubmitting(false);
     }
@@ -230,7 +267,85 @@ export function AuthPage() {
               </div>
             )}
 
-            {mode === 'login' ? (
+            {resetSuccess && (
+              <div className="mb-4 px-3.5 py-2.5 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-medium">
+                {resetSuccess}
+              </div>
+            )}
+
+            {mode === 'reset' ? (
+              <form onSubmit={handleResetPassword} className="space-y-4">
+                <div>
+                  <h2 className="text-lg font-bold text-[#11181C]">Reset password</h2>
+                  <p className="text-xs text-[#5B6561] mt-0.5">
+                    Enter your account email and 4–6 digit Recovery PIN while online.
+                  </p>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-medium text-[#3B4440] mb-1.5">Email address</label>
+                  <input
+                    type="email"
+                    required
+                    value={email}
+                    onChange={(e) => setEmail(e.target.value)}
+                    placeholder="name@yourpharmacy.com"
+                    className="w-full px-3.5 py-2.5 text-sm bg-[#F7F8F7] border border-[#E4E7E5] rounded-lg focus:outline-none focus:bg-white focus:border-brand"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-medium text-[#3B4440] mb-1.5">Recovery PIN (4–6 digits)</label>
+                  <input
+                    type="password"
+                    inputMode="numeric"
+                    required
+                    pattern="\d{4,6}"
+                    value={resetPin}
+                    onChange={(e) => setResetPin(e.target.value)}
+                    placeholder="e.g. 1234"
+                    className="w-full px-3.5 py-2.5 text-sm font-mono-num bg-[#F7F8F7] border border-[#E4E7E5] rounded-lg focus:outline-none focus:bg-white focus:border-brand"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-medium text-[#3B4440] mb-1.5">New Password</label>
+                  <input
+                    type="password"
+                    required
+                    minLength={8}
+                    value={resetNewPw}
+                    onChange={(e) => setResetNewPw(e.target.value)}
+                    placeholder="At least 8 characters"
+                    className="w-full px-3.5 py-2.5 text-sm bg-[#F7F8F7] border border-[#E4E7E5] rounded-lg focus:outline-none focus:bg-white focus:border-brand"
+                  />
+                </div>
+
+                <div className="flex gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMode('login');
+                      setError(null);
+                    }}
+                    className="px-4 py-2.5 rounded-lg text-sm font-medium border border-[#E4E7E5] text-[#4B5551] hover:bg-[#F7F8F7]"
+                  >
+                    Back
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={submitting}
+                    className="flex-1 py-2.5 px-4 rounded-lg text-sm font-semibold text-white bg-brand transition-colors disabled:opacity-60"
+                  >
+                    {submitting ? 'Resetting...' : 'Reset password'}
+                  </button>
+                </div>
+
+                <p className="text-[11px] text-[#5B6561] pt-1">
+                  No Recovery PIN set yet? Ask your Pharmacy Owner (in Branding &amp; Setup → Staff) or Platform Admin to issue a temporary password.
+                </p>
+              </form>
+            ) : mode === 'login' ? (
               <form onSubmit={handleLogin} className="space-y-4">
                 <div>
                   <h2 className="text-lg font-bold text-[#11181C]">Welcome back</h2>
@@ -250,7 +365,20 @@ export function AuthPage() {
                 </div>
 
                 <div>
-                  <label className="block text-xs font-medium text-[#3B4440] mb-1.5">Password</label>
+                  <div className="flex items-center justify-between mb-1.5">
+                    <label className="block text-xs font-medium text-[#3B4440]">Password</label>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMode('reset');
+                        setError(null);
+                        setResetSuccess(null);
+                      }}
+                      className="text-xs font-medium text-brand hover:underline"
+                    >
+                      Forgot password?
+                    </button>
+                  </div>
                   <div className="relative">
                     <input
                       type={showPassword ? 'text' : 'password'}
@@ -385,6 +513,21 @@ export function AuthPage() {
                           </span>
                         </div>
                       )}
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-medium text-[#3B4440] mb-1.5">
+                        Recovery PIN (4–6 digits, optional)
+                      </label>
+                      <input
+                        type="password"
+                        inputMode="numeric"
+                        maxLength={6}
+                        value={regPin}
+                        onChange={(e) => setRegPin(e.target.value)}
+                        placeholder="Used to reset your password if forgotten"
+                        className="w-full px-3.5 py-2.5 text-sm font-mono-num bg-[#F7F8F7] border border-[#E4E7E5] rounded-lg focus:outline-none focus:bg-white focus:border-brand"
+                      />
                     </div>
 
                     <button

@@ -309,5 +309,53 @@ authRouter.post('/set-pin', requireAuth, (req: AuthenticatedRequest, res) => {
     req.user!.userId
   );
 
+  triggerDebouncedR2Backup();
+  res.json({ ok: true });
+});
+
+const resetWithPinSchema = z.object({
+  email: z.string().trim().email('Enter a valid email address').toLowerCase(),
+  pin: z.string().trim().regex(/^\d{4,6}$/, 'Recovery PIN must be 4 to 6 digits'),
+  newPassword: z.string().min(8, 'New password must be at least 8 characters').max(128),
+});
+
+authRouter.post('/reset-password-with-pin', (req, res) => {
+  const parsed = resetWithPinSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid reset details' });
+    return;
+  }
+
+  const { email, pin, newPassword } = parsed.data;
+  const user = db
+    .prepare(`SELECT id, pharmacy_id, full_name, pin_hash, is_active FROM users WHERE email = ?`)
+    .get(email) as
+    | { id: string; pharmacy_id: string | null; full_name: string; pin_hash: string | null; is_active: number }
+    | undefined;
+
+  if (!user || !user.is_active || !user.pin_hash || !verifySecret(pin, user.pin_hash)) {
+    res.status(400).json({
+      error: 'Email or Recovery PIN is incorrect, or no Recovery PIN was set. Ask your Pharmacy Owner or Platform Admin to reset your password.',
+    });
+    return;
+  }
+
+  db.prepare(`UPDATE users SET password_hash = ?, updated_at = ? WHERE id = ?`).run(
+    hashSecret(newPassword),
+    nowIso(),
+    user.id
+  );
+
+  writeAuditLog({
+    pharmacyId: user.pharmacy_id,
+    userId: user.id,
+    userName: user.full_name,
+    action: 'user.password_reset_pin',
+    entityType: 'user',
+    entityId: user.id,
+    details: 'Self-service password reset using Recovery PIN',
+  });
+
+  triggerDebouncedR2Backup();
   res.json({ ok: true });
 });

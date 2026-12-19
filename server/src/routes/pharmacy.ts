@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import { z } from 'zod';
-import { db } from '../db/connection.js';
+import { db, triggerDebouncedR2Backup } from '../db/connection.js';
 import { requireAuth, requireRole, type AuthenticatedRequest } from '../middleware/auth.js';
 import { hashSecret, newId, nowIso } from '../utils/security.js';
 import { writeAuditLog } from '../utils/audit.js';
@@ -121,5 +121,41 @@ pharmacyRouter.patch('/staff/:id/status', requireRole('owner', 'super_admin'), (
     details: isActive ? 'Reactivated staff account' : 'Deactivated staff account',
   });
 
+  res.json({ ok: true });
+});
+
+const resetStaffPasswordSchema = z.object({
+  newPassword: z.string().min(8, 'Password must be at least 8 characters').max(128),
+});
+
+pharmacyRouter.post('/staff/:id/reset-password', requireRole('owner', 'super_admin'), (req: AuthenticatedRequest, res) => {
+  const pharmacyId = req.user!.pharmacyId;
+  const targetId = String(req.params.id);
+  const parsed = resetStaffPasswordSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid password' });
+    return;
+  }
+
+  const result = db
+    .prepare(`UPDATE users SET password_hash = ?, updated_at = ? WHERE id = ? AND pharmacy_id = ?`)
+    .run(hashSecret(parsed.data.newPassword), nowIso(), targetId, pharmacyId);
+
+  if (result.changes === 0) {
+    res.status(404).json({ error: 'Staff member not found.' });
+    return;
+  }
+
+  writeAuditLog({
+    pharmacyId,
+    userId: req.user!.userId,
+    userName: req.user!.fullName,
+    action: 'staff.password_reset',
+    entityType: 'user',
+    entityId: targetId,
+    details: 'Owner reset staff member password',
+  });
+
+  triggerDebouncedR2Backup();
   res.json({ ok: true });
 });

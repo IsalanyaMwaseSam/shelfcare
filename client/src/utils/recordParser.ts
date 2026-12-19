@@ -89,6 +89,40 @@ function inferProductCategory(name: string): string {
   return PRODUCT_CATEGORIES[0];
 }
 
+function fixOcrNumericTokens(line: string): string {
+  return line
+    .split(/(\s+)/)
+    .map((part) => {
+      if (!part || /^\s+$/.test(part)) return part;
+      // Only repair tokens that already contain at least one digit and consist solely of digit/OCR-lookalike chars
+      if (!/\d/.test(part)) return part;
+      if (!/^[0-9OoIl|.,kK-]+$/.test(part)) return part;
+      const suffixMatch = /(k)$/i.exec(part);
+      const body = suffixMatch ? part.slice(0, -1) : part;
+      const fixed = body.replace(/[Oo]/g, '0').replace(/[Il|]/g, '1');
+      return suffixMatch ? `${fixed}k` : fixed;
+    })
+    .join('');
+}
+
+function cleanItemText(raw: string): string {
+  return raw
+    .replace(/^[\s\-–—_~|*•·.=+:,;\\/`'"()[\]]+/, '')
+    .replace(/[\s\-–—_~|*•·.=+:,;\\/`'"()[\]]+$/, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function isReadableFreeformLine(rawLine: string, cleanedItemText: string): boolean {
+  const noSpace = rawLine.replace(/\s+/g, '');
+  if (noSpace.length < 4) return false;
+  const alphaNumCount = (noSpace.match(/[a-zA-Z0-9.,-]/g) || []).length;
+  if (alphaNumCount / noSpace.length < 0.65) return false;
+  if (!/[a-zA-Z]{2,}/.test(cleanedItemText)) return false;
+  const letters = (cleanedItemText.match(/[a-zA-Z]/g) || []).length;
+  return letters >= 2 && cleanedItemText.length >= 2;
+}
+
 function parseNumericToken(token: string): number {
   const cleaned = token.replace(/,/g, '').trim().toLowerCase();
   if (cleaned.endsWith('k')) {
@@ -100,13 +134,17 @@ function parseNumericToken(token: string): number {
 }
 
 function stripNoise(line: string): string {
-  return line
+  return fixOcrNumericTokens(line)
     .replace(/\b(ugx|shs?|kes|usd)\b/gi, '')
     .replace(/\b(mtn\s*momo|momo|airtel\s*money|airtel|cash|card)\b/gi, '')
     .replace(/\b(20\d{2}[-/]\d{1,2}[-/]\d{1,2}|\d{1,2}[-/]\d{1,2}[-/](?:20)?\d{2})\b/g, '')
-    .replace(/[|•·]+/g, ' ')
+    .replace(/[|•·~_]+/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();
+}
+
+function stripDosageUnitsForNumbers(line: string): string {
+  return line.replace(/\b\d+(?:\.\d+)?\s*(?:mg|ml|mcg|g|kg|iu|%)\b/gi, ' ');
 }
 
 export function parseCsvMatrix(text: string): string[][] {
@@ -177,17 +215,23 @@ export function parseExpenseLines(text: string, paymentMethods: string[], defaul
     }
 
     // Freeform handwritten / OCR line e.g. "12/12/2026 Rent shop 180,000 MoMo"
+    if (/^(?:page\s*\d+|sub[\s-]?total|grand[\s-]?total|balance\s+due|tel:|tin:|p\.o\.\s*box)/i.test(line)) {
+      continue;
+    }
     const date = normalizeDateToken(line, defaultDate);
     const paymentMethod = detectPaymentMethod(line, paymentMethods);
     const cleaned = stripNoise(line);
-    const nums = Array.from(cleaned.matchAll(/\b\d[\d,]*k?\b/gi));
+    const forNumbers = stripDosageUnitsForNumbers(cleaned);
+    const nums = Array.from(forNumbers.matchAll(/\b\d[\d,]*k?\b/gi));
     if (nums.length === 0) continue;
 
     const lastNum = nums[nums.length - 1];
     const amount = parseNumericToken(lastNum[0]);
-    if (amount <= 0) continue;
+    if (amount < 50 || amount > 500_000_000) continue;
 
-    const title = cleaned.replace(lastNum[0], '').replace(/[-–—:]+$/g, '').trim() || 'Shop Expense';
+    const title = cleanItemText(cleaned.replace(lastNum[0], ''));
+    if (!title || !isReadableFreeformLine(line, title)) continue;
+
     rows.push({
       id: crypto.randomUUID(),
       selected: true,
@@ -257,6 +301,10 @@ export function parseSaleLines(
       }
     }
 
+    if (/^(?:page\s*\d+|sub[\s-]?total|grand[\s-]?total|balance\s+due|tel:|tin:|p\.o\.\s*box)/i.test(line)) {
+      continue;
+    }
+
     const cleaned = stripNoise(line);
     // Look for explicit qty like "x2" or "2 pcs"
     let qty = 1;
@@ -267,14 +315,17 @@ export function parseSaleLines(
       working = working.replace(qtyMatch[0], ' ').trim();
     }
 
-    const nums = Array.from(working.matchAll(/\b\d[\d,]*k?\b/gi));
+    const forNumbers = stripDosageUnitsForNumbers(working);
+    const nums = Array.from(forNumbers.matchAll(/\b\d[\d,]*k?\b/gi));
     if (nums.length === 0) continue;
 
     const lastNum = nums[nums.length - 1];
     const amount = parseNumericToken(lastNum[0]);
-    if (amount <= 0) continue;
+    if (amount < 50 || amount > 500_000_000) continue;
 
-    const itemName = working.replace(lastNum[0], '').replace(/[-–—:]+$/g, '').trim() || 'Counter Sale';
+    const itemName = cleanItemText(working.replace(lastNum[0], ''));
+    if (!itemName || !isReadableFreeformLine(line, itemName)) continue;
+
     const matched = matchProduct(itemName);
 
     rows.push({
@@ -324,20 +375,28 @@ export function parseProductLines(text: string): ParsedProductRow[] {
       }
     }
 
+    if (/^(?:page\s*\d+|sub[\s-]?total|grand[\s-]?total|balance\s+due|tel:|tin:|p\.o\.\s*box|invoice\s*#?)/i.test(line)) {
+      continue;
+    }
+
     const cleaned = stripNoise(line);
-    const nums = Array.from(cleaned.matchAll(/\b\d[\d,]*k?\b/gi));
+    const forNumbers = stripDosageUnitsForNumbers(cleaned);
+    const nums = Array.from(forNumbers.matchAll(/\b\d[\d,]*k?\b/gi));
     if (nums.length === 0) continue;
 
     let name = cleaned;
     for (const m of nums) {
       name = name.replace(m[0], ' ');
     }
-    name = name.replace(/[-–—:]+$/g, '').replace(/\s+/g, ' ').trim();
-    if (!name) continue;
+    name = cleanItemText(name);
+    if (!name || !isReadableFreeformLine(line, name)) continue;
 
-    const vals = nums.map((m) => parseNumericToken(m[0]));
+    const vals = nums.map((m) => parseNumericToken(m[0])).filter((v) => v > 0 && v <= 500_000_000);
+    if (vals.length === 0) continue;
+
     const quantity = vals.length >= 2 ? vals[0] : 1;
     const costPrice = vals.length >= 3 ? vals[1] : vals.length === 2 ? vals[1] : vals[0];
+    if (costPrice < 50) continue;
     const sellingPrice = vals.length >= 3 ? vals[2] : Math.round((costPrice * 1.35) / 500) * 500;
 
     rows.push({

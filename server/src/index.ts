@@ -50,6 +50,7 @@ app.get('/api/health', (_req, res) => {
 
 app.use('/api/auth/login', authLimiter);
 app.use('/api/auth/register', authLimiter);
+app.use('/api/auth/reset-password-with-pin', authLimiter);
 app.use('/api/auth', authRouter);
 app.use('/api/sync', syncRouter);
 app.use('/api/pharmacy', pharmacyRouter);

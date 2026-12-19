@@ -6,6 +6,7 @@ import {
   FileText,
   Loader2,
   Plus,
+  RotateCw,
   Trash2,
   Upload,
 } from 'lucide-react';
@@ -22,6 +23,7 @@ import {
   type StockMovement,
 } from '../types';
 import { exportToCsv, generateReceiptNumber } from '../utils/format';
+import { preprocessImageForOcr } from '../utils/imagePreprocess';
 import {
   parseExpenseLines,
   parseProductLines,
@@ -59,6 +61,8 @@ export function RecordScannerModal({
   const [defaultDate, setDefaultDate] = useState(today);
   const [rawText, setRawText] = useState('');
   const [previewImg, setPreviewImg] = useState<string | null>(null);
+  const [sourceFile, setSourceFile] = useState<File | null>(null);
+  const [rotationDeg, setRotationDeg] = useState(0);
   const [ocrProgress, setOcrProgress] = useState<number | null>(null);
   const [ocrStatus, setOcrStatus] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -73,70 +77,90 @@ export function RecordScannerModal({
     [products]
   );
 
-  const parseAndLoad = (text: string) => {
+  const parseAndLoad = (text: string, replaceRows = false) => {
     setError(null);
     if (!text.trim()) {
-      setError('No readable lines found yet. Try clearer lighting or type lines directly.');
+      setError('No readable lines found yet. Try brighter lighting, Rotate 90°, or Fast Ledger Entry.');
       return;
     }
 
     if (mode === 'expenses') {
       const parsed = parseExpenseLines(text, paymentMethods, defaultDate);
       if (parsed.length === 0) {
-        setError('Could not detect amounts. Make sure each line has a description and number (e.g. "Rent 180000").');
+        setError('Could not detect clear expense lines. Check the recognized text or enter lines in Fast Ledger Entry (e.g. "Rent 180000").');
         return;
       }
-      setExpenseRows((prev) => [...prev, ...parsed]);
+      setExpenseRows((prev) => (replaceRows ? parsed : [...prev, ...parsed]));
     } else if (mode === 'sales') {
       const parsed = parseSaleLines(text, activeProducts, paymentMethods, defaultDate);
       if (parsed.length === 0) {
-        setError('Could not detect amounts. Example format: "Paracetamol 500mg x2 4000 MoMo".');
+        setError('Could not detect clear sale lines. Example format: "Paracetamol 500mg x2 4000 MoMo".');
         return;
       }
-      setSaleRows((prev) => [...prev, ...parsed]);
+      setSaleRows((prev) => (replaceRows ? parsed : [...prev, ...parsed]));
     } else {
       const parsed = parseProductLines(text);
       if (parsed.length === 0) {
-        setError('Could not detect items. Example format: "Benylin Syrup, 24, 12000, 18000".');
+        setError('Could not detect clear stock rows. Example format: "Benylin Syrup, 24, 12000, 18000".');
         return;
       }
-      setProductRows((prev) => [...prev, ...parsed]);
+      setProductRows((prev) => (replaceRows ? parsed : [...prev, ...parsed]));
     }
   };
 
-  const handlePhotoSelected = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
+  const runOcrOnFile = async (file: File, rotation: number, replaceRows: boolean) => {
     setError(null);
     setOcrProgress(0);
-    setOcrStatus('Preparing image...');
-
-    const imgUrl = URL.createObjectURL(file);
-    setPreviewImg(imgUrl);
+    setOcrStatus('Cleaning & enhancing image...');
 
     try {
-      const { createWorker } = await import('tesseract.js');
+      const processed = await preprocessImageForOcr(file, rotation);
+      setPreviewImg(processed.dataUrl);
+
+      const { createWorker, PSM } = await import('tesseract.js');
       const worker = await createWorker('eng', 1, {
         logger: (m) => {
           if (m.status) setOcrStatus(m.status);
           if (typeof m.progress === 'number') setOcrProgress(Math.round(m.progress * 100));
         },
       });
-      const result = await worker.recognize(file);
-      await worker.terminate();
-
-      const extracted = result.data.text || '';
-      setRawText(extracted);
-      setOcrProgress(null);
-      setOcrStatus(null);
-      parseAndLoad(extracted);
+      try {
+        await worker.setParameters({
+          tessedit_pageseg_mode: PSM.SINGLE_BLOCK,
+          preserve_interword_spaces: '1',
+        });
+        const result = await worker.recognize(processed.dataUrl);
+        const extracted = result.data.text || '';
+        setRawText(extracted);
+        setOcrProgress(null);
+        setOcrStatus(null);
+        parseAndLoad(extracted, replaceRows);
+      } finally {
+        await worker.terminate();
+      }
     } catch {
       setOcrProgress(null);
       setOcrStatus(null);
       setError(
-        'Could not run photo text recognition (first photo scan needs brief internet to load the language pack, or use Fast Ledger Entry / CSV below).'
+        'Could not run photo text recognition (first photo scan needs brief internet to load the language pack, or use Fast Ledger Entry / CSV).'
       );
     }
+  };
+
+  const handlePhotoSelected = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setSourceFile(file);
+    setRotationDeg(0);
+    await runOcrOnFile(file, 0, false);
+  };
+
+  const handleRotateAndRescan = async () => {
+    if (!sourceFile || ocrProgress !== null) return;
+    const nextRot = (rotationDeg + 90) % 360;
+    setRotationDeg(nextRot);
+    await runOcrOnFile(sourceFile, nextRot, true);
   };
 
   const handleCsvSelected = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -366,6 +390,8 @@ export function RecordScannerModal({
       setProductRows([]);
       setRawText('');
       setPreviewImg(null);
+      setSourceFile(null);
+      setRotationDeg(0);
       onImported?.(count);
       onClose();
     } finally {
@@ -448,10 +474,10 @@ export function RecordScannerModal({
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div>
                 <p className="text-xs font-semibold text-[#11181C]">
-                  Snap a clear photo of a written counter book, receipt, or supplier invoice
+                  Snap a clear photo of a supplier invoice, printed receipt, or neat stock sheet
                 </p>
                 <p className="text-[11px] text-[#5B6561] mt-0.5">
-                  ShelfCare reads every line and puts them in an editable table below so you can double-check numbers before saving.
+                  ShelfCare enhances contrast and removes paper lines automatically. Printed lists &amp; neat block print work best; for cursive handwriting use Fast Ledger Entry (or keyboard voice dictation).
                 </p>
               </div>
               <div className="flex items-center gap-2 shrink-0">
@@ -493,14 +519,27 @@ export function RecordScannerModal({
 
             {previewImg && (
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2">
-                <img
-                  src={previewImg}
-                  alt="Scanned page"
-                  className="max-h-44 w-full object-contain rounded-lg border border-[#E4E7E5] bg-white"
-                />
+                <div className="space-y-2">
+                  <img
+                    src={previewImg}
+                    alt="Cleaned scanned page"
+                    className="max-h-48 w-full object-contain rounded-lg border border-[#E4E7E5] bg-white"
+                  />
+                  {sourceFile && (
+                    <button
+                      type="button"
+                      disabled={ocrProgress !== null}
+                      onClick={() => void handleRotateAndRescan()}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-white border border-[#E4E7E5] hover:bg-[#F7F8F7] disabled:opacity-50"
+                    >
+                      <RotateCw className="w-3.5 h-3.5" />
+                      Rotate 90° &amp; Re-scan
+                    </button>
+                  )}
+                </div>
                 <div className="space-y-1.5">
                   <label className="block text-[11px] font-medium text-[#5B6561]">
-                    Recognized Text (editable — tap Re-parse if you fix text)
+                    Recognized Text (editable — fix lines &amp; tap Re-parse)
                   </label>
                   <textarea
                     rows={5}
@@ -508,13 +547,15 @@ export function RecordScannerModal({
                     onChange={(e) => setRawText(e.target.value)}
                     className="w-full px-2.5 py-2 text-xs font-mono-num bg-white border border-[#E4E7E5] rounded-lg focus:outline-none focus:border-brand"
                   />
-                  <button
-                    type="button"
-                    onClick={() => parseAndLoad(rawText)}
-                    className="px-3 py-1.5 rounded-lg text-xs font-semibold bg-brand-soft text-brand"
-                  >
-                    Re-parse Text into Table
-                  </button>
+                  <div className="flex flex-wrap gap-2">
+                    <button
+                      type="button"
+                      onClick={() => parseAndLoad(rawText, true)}
+                      className="px-3 py-1.5 rounded-lg text-xs font-semibold bg-brand-soft text-brand"
+                    >
+                      Re-parse Text into Table
+                    </button>
+                  </div>
                 </div>
               </div>
             )}

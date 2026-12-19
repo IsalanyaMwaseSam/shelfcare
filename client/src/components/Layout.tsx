@@ -91,7 +91,7 @@ export function Layout({ activeTab, onChangeTab, lowStockCount, children }: Layo
   };
 
   return (
-    <div className="min-h-screen flex bg-[#F7F8F7] text-[#11181C]">
+    <div className="min-h-screen flex bg-[#F7F8F7] text-[#11181C] overflow-x-hidden max-w-full">
       {/* Desktop Sidebar */}
       <aside className="hidden lg:flex lg:flex-col lg:w-64 bg-white border-r border-[#E4E7E5] sticky top-0 h-screen no-print">
         <div className="px-5 py-4 border-b border-[#ECEFEE] flex items-center gap-3">
@@ -158,9 +158,9 @@ export function Layout({ activeTab, onChangeTab, lowStockCount, children }: Layo
       </aside>
 
       {/* Main Content Area */}
-      <div className="flex-1 flex flex-col min-w-0">
+      <div className="flex-1 flex flex-col min-w-0 max-w-full">
         {/* Top Bar */}
-        <header className="sticky top-0 z-30 bg-white/90 backdrop-blur border-b border-[#E4E7E5] px-4 lg:px-7 py-3 flex items-center justify-between gap-3 no-print">
+        <header className="sticky top-0 z-30 bg-white/95 backdrop-blur border-b border-[#E4E7E5] px-3 sm:px-4 lg:px-7 pt-[max(0.65rem,env(safe-area-inset-top))] pb-2.5 flex items-center justify-between gap-2 no-print">
           <div className="flex items-center gap-2.5 lg:hidden min-w-0">
             {pharmacy?.logoData ? (
               <img src={pharmacy.logoData} alt={pharmacy.name} className="w-8 h-8 rounded-lg object-cover border border-[#E4E7E5]" />
@@ -193,14 +193,14 @@ export function Layout({ activeTab, onChangeTab, lowStockCount, children }: Layo
           </div>
         </header>
 
-        <main className="flex-1 p-4 lg:p-7 pb-24 lg:pb-8 max-w-7xl w-full mx-auto">
+        <main className="flex-1 px-3 py-4 sm:p-5 lg:p-7 pb-[calc(5.25rem+env(safe-area-inset-bottom))] lg:pb-8 max-w-7xl w-full mx-auto min-w-0">
           {children}
         </main>
       </div>
 
       {/* Mobile Bottom Navigation */}
       {!isSuperAdmin && (
-        <nav className="lg:hidden fixed bottom-0 inset-x-0 z-30 bg-white border-t border-[#E4E7E5] px-1 py-1.5 grid grid-cols-6 no-print">
+        <nav className="lg:hidden fixed bottom-0 inset-x-0 z-30 bg-white border-t border-[#E4E7E5] px-1 pt-1.5 pb-[max(0.4rem,env(safe-area-inset-bottom))] grid grid-cols-6 no-print">
           {navItems.map((item) => {
             const Icon = item.icon;
             const isActive = activeTab === item.id;
